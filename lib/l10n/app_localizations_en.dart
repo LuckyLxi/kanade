@@ -764,8 +764,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get smartShuffle => 'Smart shuffle';
 
   @override
-  String get smartShuffleHint =>
-      'In shuffle, plays songs you finish more often, holds back ones you skip or played a lot lately, and spaces out songs by the same artist';
+  String get smartShuffleHint => 'Shuffle picks songs based on how you listen';
 
   @override
   String get floatOutput => '32-bit float output';

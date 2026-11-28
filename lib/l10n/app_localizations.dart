@@ -1386,7 +1386,7 @@ abstract class AppLocalizations {
   /// No description provided for @smartShuffleHint.
   ///
   /// In zh, this message translates to:
-  /// **'随机播放时多放常听完的歌，少放常切掉的和最近听多了的，同一歌手的歌隔开放'**
+  /// **'随机播放时按你的收听习惯挑歌'**
   String get smartShuffleHint;
 
   /// No description provided for @floatOutput.

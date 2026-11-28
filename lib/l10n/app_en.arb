@@ -214,7 +214,7 @@
   "normalizeVolume": "Volume normalization",
   "normalizeVolumeHint": "Plays every song at about the same loudness, using QQ Music's loudness data",
   "smartShuffle": "Smart shuffle",
-  "smartShuffleHint": "In shuffle, plays songs you finish more often, holds back ones you skip or played a lot lately, and spaces out songs by the same artist",
+  "smartShuffleHint": "Shuffle picks songs based on how you listen",
   "floatOutput": "32-bit float output",
   "floatOutputHint": "Sends audio to the system as 32-bit float; most songs sound the same",
   "equalizer": "Equalizer",
