@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +19,23 @@ String formatBytes(int bytes) {
   if (bytes < mb) return '${(bytes / 1024).toStringAsFixed(0)} KB';
   if (bytes < 1024 * mb) return '${(bytes / mb).toStringAsFixed(1)} MB';
   return '${(bytes / mb / 1024).toStringAsFixed(2)} GB';
+}
+
+/// 轻度模糊的图片铺满，当头部背景用，还看得出轮廓。
+class BlurredCover extends StatelessWidget {
+  const BlurredCover(this.url, {super.key});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: ClipRect(
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Cover(url, radius: 0, cacheWidth: 600),
+      ),
+    ),
+  );
 }
 
 class Cover extends StatefulWidget {

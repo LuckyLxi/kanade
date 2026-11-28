@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/rendering.dart';
@@ -556,8 +557,11 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
 }
 
 /// 封面铺满顶部，标题压在左下角；往上滚收成一条只有标题的顶栏。
+/// Windows 上背景是模糊的封面，左下角放圆角方形封面，标题在它右边。
 /// 搜索时（[search] 从 0 到 1）整个头部也收成顶栏，标题换成 [searchBar]。
 class _Hero extends SliverPersistentHeaderDelegate {
+  static const _coverSize = 180.0;
+
   _Hero({
     required this.d,
     required this.title,
@@ -595,55 +599,81 @@ class _Hero extends SliverPersistentHeaderDelegate {
     final height = max(minHeight, maxExtent - shrinkOffset);
     final t = ((maxHeight - height) / (maxHeight - minHeight)).clamp(0.0, 1.0);
     final bar = searchBar;
+    final desktop = Platform.isWindows;
+    final info = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            height: 1.15,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          meta,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
     return Stack(
       fit: StackFit.expand,
       children: [
-        Cover(d.cover, radius: 0),
+        if (desktop) BlurredCover(d.cover) else Cover(d.cover, radius: 0),
         // 底部压暗好放字；收起时整张盖住
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: const [0.4, 1],
+              stops: desktop ? const [0, 1] : const [0.4, 1],
               colors: [
-                scheme.surface.withValues(alpha: t),
+                scheme.surface.withValues(alpha: desktop ? 0.35 + 0.65 * t : t),
                 scheme.surface,
               ],
             ),
           ),
         ),
         Positioned(
-          left: 20,
+          left: desktop ? 24 : 20,
           right: 20,
-          bottom: 4,
+          bottom: desktop ? 16 : 4,
           child: Opacity(
             opacity: (1 - t * 2).clamp(0.0, 1.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w900,
-                    height: 1.15,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  meta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+            child: desktop
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x66000000),
+                              blurRadius: 24,
+                              offset: Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: Cover(
+                          d.cover,
+                          size: _coverSize,
+                          radius: 12,
+                          cacheWidth: 400,
+                        ),
+                      ),
+                      const SizedBox(width: 24),
+                      Expanded(child: info),
+                    ],
+                  )
+                : info,
           ),
         ),
         Positioned(

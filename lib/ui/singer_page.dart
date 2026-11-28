@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -64,7 +66,11 @@ class _SingerBody extends StatefulWidget {
 class _SingerBodyState extends State<_SingerBody>
     with SingleTickerProviderStateMixin {
   static const _heroHeight = 280.0;
+  static const _desktopHeroHeight = 300.0;
   static const _barHeight = 56.0;
+
+  /// Windows 上头部换成模糊背景加圆头像，按钮放进头部；精选页宽时分两栏。
+  static final _desktop = Platform.isWindows;
 
   /// 新分类从这么远的地方滑进来。
   static const _entry = 72.0;
@@ -221,6 +227,33 @@ class _SingerBodyState extends State<_SingerBody>
       initialData: SingerSocials.peek(d.mid, account),
       builder: (context, snap) {
         final social = snap.data;
+        final play = FilledButton.icon(
+          style: FilledButton.styleFrom(
+            minimumSize: Size(_desktop ? 160 : 0, 46),
+          ),
+          onPressed: d.songs.isEmpty
+              ? null
+              : () => context.read<PlayerController>().playList(d.songs, 0),
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: Text(l.playAll(d.songs.length)),
+        );
+        // 还在取时先占着位置，回来时按钮不会一下子挪动
+        final follow = snap.hasError
+            ? null
+            : SizedBox(
+                height: 46,
+                child: _FadeIn(
+                  shown: social != null,
+                  child: FollowButton(
+                    followed: _followed ?? social?.followed ?? false,
+                    onChanged: (value) async {
+                      await api.setSingerFollowed(mid: d.mid, followed: value);
+                      SingerSocials.setFollowed(d.mid, account, value);
+                      if (mounted) setState(() => _followed = value);
+                    },
+                  ),
+                ),
+              );
         return GestureDetector(
           onHorizontalDragStart: _dragStart,
           onHorizontalDragUpdate: _dragUpdate,
@@ -242,59 +275,37 @@ class _SingerBodyState extends State<_SingerBody>
                           social.guardTitle,
                         ].where((s) => s.isNotEmpty).join(' · '),
                   top: top,
-                  maxHeight: top + _heroHeight,
+                  maxHeight:
+                      top + (_desktop ? _desktopHeroHeight : _heroHeight),
                   minHeight: top + _barHeight,
+                  actions: _desktop
+                      ? Row(
+                          children: [
+                            play,
+                            if (follow != null) ...[
+                              const SizedBox(width: 10),
+                              follow,
+                            ],
+                          ],
+                        )
+                      : null,
                 ),
               ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 46),
-                          ),
-                          onPressed: d.songs.isEmpty
-                              ? null
-                              : () => context.read<PlayerController>().playList(
-                                  d.songs,
-                                  0,
-                                ),
-                          icon: const Icon(Icons.play_arrow_rounded),
-                          label: Text(l.playAll(d.songs.length)),
-                        ),
-                      ),
-                      // 还在取时先占着位置，回来时播放全部不会一下子变窄
-                      if (!snap.hasError) ...[
-                        const SizedBox(width: 10),
-                        SizedBox(
-                          height: 46,
-                          child: _FadeIn(
-                            shown: social != null,
-                            child: FollowButton(
-                              followed: _followed ?? social?.followed ?? false,
-                              onChanged: (value) async {
-                                await api.setSingerFollowed(
-                                  mid: d.mid,
-                                  followed: value,
-                                );
-                                SingerSocials.setFollowed(
-                                  d.mid,
-                                  account,
-                                  value,
-                                );
-                                if (mounted) setState(() => _followed = value);
-                              },
-                            ),
-                          ),
-                        ),
+              if (!_desktop)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                    child: Row(
+                      children: [
+                        Expanded(child: play),
+                        if (follow != null) ...[
+                          const SizedBox(width: 10),
+                          follow,
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
               SliverToBoxAdapter(key: _marker),
               SliverPersistentHeader(
                 pinned: true,
@@ -364,6 +375,82 @@ class _SingerBodyState extends State<_SingerBody>
 
   List<Widget> _featured(AppLocalizations l) {
     final d = widget.d;
+    final songCount = d.songs.length < 10 ? d.songs.length : 10;
+    final narrow = _featuredNarrow(l, songCount);
+    if (!_desktop || d.selectedAlbums.isEmpty) return narrow;
+    // 宽的时候左边歌曲、右边专辑格子，省得专辑压到很下面
+    return [
+      SliverLayoutBuilder(
+        builder: (context, c) => c.crossAxisExtent < 900
+            ? SliverMainAxisGroup(slivers: narrow)
+            : SliverMainAxisGroup(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 20),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              children: [
+                                SectionHeader(
+                                  l.tabSongs,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    12,
+                                    8,
+                                    4,
+                                  ),
+                                  onMore: d.songTotal > 10
+                                      ? () => _select(_Tab.songs)
+                                      : null,
+                                ),
+                                for (var i = 0; i < songCount; i++)
+                                  SongTile(songs: d.songs, index: i),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 32),
+                          SizedBox(
+                            width: 3 * 120 + 2 * 16,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SectionHeader(
+                                  l.singerSelectedAlbums,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    0,
+                                    12,
+                                    0,
+                                    12,
+                                  ),
+                                  onMore: () => _select(_Tab.albums),
+                                ),
+                                Wrap(
+                                  spacing: 16,
+                                  runSpacing: 16,
+                                  children: [
+                                    for (final a in d.selectedAlbums.take(9))
+                                      _AlbumCard(a),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SliverToBoxAdapter(child: BottomSpacer()),
+                ],
+              ),
+      ),
+    ];
+  }
+
+  List<Widget> _featuredNarrow(AppLocalizations l, int songCount) {
+    final d = widget.d;
     return [
       SliverToBoxAdapter(
         child: SectionHeader(
@@ -373,7 +460,7 @@ class _SingerBodyState extends State<_SingerBody>
         ),
       ),
       SliverList.builder(
-        itemCount: d.songs.length < 10 ? d.songs.length : 10,
+        itemCount: songCount,
         itemBuilder: (_, i) => SongTile(songs: d.songs, index: i),
       ),
       if (d.selectedAlbums.isNotEmpty) ...[
@@ -643,13 +730,17 @@ class _RenderSliverShift extends RenderProxySliver {
 }
 
 /// 顶部大图；往上滚时缩成一条，左边让出返回按钮，显示小头像和名字。
+/// 有 [actions]（Windows）时背景是模糊的照片，左边放圆头像，名字和按钮在它右边。
 class _Hero extends SliverPersistentHeaderDelegate {
+  static const _avatarSize = 180.0;
+
   _Hero({
     required this.d,
     required this.subtitle,
     required this.top,
     required this.maxHeight,
     required this.minHeight,
+    this.actions,
   });
 
   final SingerDetail d;
@@ -659,6 +750,7 @@ class _Hero extends SliverPersistentHeaderDelegate {
   final double top;
   final double maxHeight;
   final double minHeight;
+  final Widget? actions;
 
   @override
   double get maxExtent => maxHeight;
@@ -674,57 +766,91 @@ class _Hero extends SliverPersistentHeaderDelegate {
   ) {
     final scheme = Theme.of(context).colorScheme;
     final t = (shrinkOffset / (maxHeight - minHeight)).clamp(0.0, 1.0);
+    final actions = this.actions;
+    final desktop = actions != null;
+    final info = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          d.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            height: 1.15,
+          ),
+        ),
+        if (subtitle?.isEmpty != true) ...[
+          const SizedBox(height: 6),
+          _FadeIn(
+            shown: subtitle != null,
+            child: Text(
+              subtitle ?? ' ',
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+        if (desktop) ...[const SizedBox(height: 16), actions],
+      ],
+    );
     return Stack(
       fit: StackFit.expand,
       children: [
-        Cover(d.photoUrl, radius: 0),
+        if (desktop) BlurredCover(d.photoUrl) else Cover(d.photoUrl, radius: 0),
         // 底部压暗好放字；收起时整张盖住
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: const [0.4, 1],
+              stops: desktop ? const [0, 1] : const [0.4, 1],
               colors: [
-                scheme.surface.withValues(alpha: t),
+                scheme.surface.withValues(alpha: desktop ? 0.35 + 0.65 * t : t),
                 scheme.surface,
               ],
             ),
           ),
         ),
         Positioned(
-          left: 20,
+          left: desktop ? 24 : 20,
           right: 20,
-          bottom: 12,
+          bottom: desktop ? 16 : 12,
           child: Opacity(
             opacity: (1 - t * 2).clamp(0.0, 1.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  d.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w900,
-                    height: 1.15,
-                  ),
-                ),
-                if (subtitle?.isEmpty != true) ...[
-                  const SizedBox(height: 6),
-                  _FadeIn(
-                    shown: subtitle != null,
-                    child: Text(
-                      subtitle ?? ' ',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+            child: IgnorePointer(
+              // 淡得差不多了就别再挡着点到按钮
+              ignoring: t > 0.4,
+              child: desktop
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        DecoratedBox(
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Color(0x66000000),
+                                blurRadius: 24,
+                                offset: Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: ClipOval(
+                            child: Cover(
+                              d.avatarUrl,
+                              size: _avatarSize,
+                              radius: 0,
+                              cacheWidth: 400,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(child: info),
+                      ],
+                    )
+                  : info,
             ),
           ),
         ),
@@ -764,7 +890,8 @@ class _Hero extends SliverPersistentHeaderDelegate {
       old.subtitle != subtitle ||
       old.top != top ||
       old.maxHeight != maxHeight ||
-      old.minHeight != minHeight;
+      old.minHeight != minHeight ||
+      old.actions != actions;
 }
 
 class _StatCard extends StatelessWidget {
