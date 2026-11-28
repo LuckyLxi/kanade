@@ -231,6 +231,7 @@ void TaskbarThumbnail::HandleMethodCall(
           std::get<std::vector<uint8_t>>(*Find(*args, kKeys[i])), size);
     }
     // Hand the new icons to the taskbar before destroying the old ones.
+    UpdateTab();
     UpdateButtons();
     for (HICON icon : old) {
       if (icon) {
@@ -281,7 +282,11 @@ void TaskbarThumbnail::HandleMethodCall(
 }
 
 void TaskbarThumbnail::UpdateTab() {
-  const bool want = taskbar_ && visible_ && cover_;
+  // Buttons added hidden or without icons never show up once updated, so wait
+  // for the icons too.
+  const bool icons_ready = icons_[kPrevious] && icons_[kPlay] &&
+                           icons_[kPause] && icons_[kNext];
+  const bool want = taskbar_ && visible_ && cover_ && icons_ready;
   if (want && !tab_) {
     CreateTab();
   } else if (!want && tab_) {
@@ -344,8 +349,6 @@ void TaskbarThumbnail::UpdateButtons() {
   if (!tab_) {
     return;
   }
-  const bool ready = icons_[kPrevious] && icons_[kPlay] && icons_[kPause] &&
-                     icons_[kNext];
   const Icon icons[kButtonCount] = {kPrevious, playing_ ? kPause : kPlay,
                                     kNext};
   THUMBBUTTON buttons[kButtonCount] = {};
@@ -355,8 +358,7 @@ void TaskbarThumbnail::UpdateButtons() {
     b.iId = i;
     b.hIcon = icons_[icons[i]];
     wcsncpy_s(b.szTip, tips_[icons[i]].c_str(), _TRUNCATE);
-    // Buttons can only be added once, so hide them until the icons arrive.
-    b.dwFlags = ready ? THBF_ENABLED : THBF_HIDDEN;
+    b.dwFlags = THBF_ENABLED;
   }
   if (buttons_added_) {
     taskbar_->ThumbBarUpdateButtons(tab_, kButtonCount, buttons);
