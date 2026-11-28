@@ -9,7 +9,7 @@ import '../l10n/app_localizations.dart';
 import '../settings/theme_controller.dart';
 import 'theme.dart';
 
-/// 浅色时显示月亮（点了变深色），深色时显示太阳。
+/// 浅色时显示月亮，深色时显示太阳。
 IconData _glyph(bool dark) =>
     dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined;
 
