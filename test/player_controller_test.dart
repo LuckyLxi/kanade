@@ -208,6 +208,9 @@ PlaybackMessage _snapshot(List<Song> queue, int index) => {
   'sleepAfterSong': false,
   'floatOutput': false,
   'normalizeVolume': false,
+  'eqEnabled': false,
+  // 过 JSON 后整数 dB 是 int
+  'eqBands': List.filled(PlayerController.eqFrequencies.length, 0),
   'error': null,
 };
 
@@ -438,15 +441,24 @@ void main() {
     player.setSleepTimer(const Duration(minutes: 1));
     await player.setVolume(25);
     player.setNormalizeVolume(true);
+    player.setEqEnabled(true);
+    final bands = List<double>.filled(PlayerController.eqFrequencies.length, 0)
+      ..[3] = 4.5;
+    player.setEqBands(bands);
     await tester.pump();
-    expect(connection.calls.skip(1), [
+    expect(connection.calls.skip(1).take(7), [
       ('pause', null),
       ('seek', 5000),
       ('mode', 'shuffle'),
       ('sleep', 60),
       ('volume', 25.0),
       ('normalizeVolume', true),
+      ('eqEnabled', true),
     ]);
+    // record 里的 List 按引用比，单独比内容
+    expect(connection.calls.last.$1, 'eqBands');
+    expect(connection.calls.last.$2, bands);
+    expect(connection.calls, hasLength(9));
     expect(player.volume, 25);
     player.dispose();
     library.dispose();
@@ -475,6 +487,8 @@ void main() {
       ..sleepAfterSong = true
       ..floatOutput = true
       ..normalizeVolume = true
+      ..eqEnabled = true
+      ..eqBands = [for (var i = 0; i < 10; i++) i - 4.5]
       ..error = const StreamFailed('boom');
     late _Connection connection;
     final remote = PlayerController.android(
@@ -500,6 +514,8 @@ void main() {
     expect(remote.sleepAfterSong, true);
     expect(remote.floatOutput, true);
     expect(remote.normalizeVolume, true);
+    expect(remote.eqEnabled, true);
+    expect(remote.eqBands, source.eqBands);
     expect((remote.error as StreamFailed).message, 'boom');
     remote.dispose();
     source.dispose();

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../data/song_json.dart';
 import '../src/rust/api/error.dart';
 import '../src/rust/api/types.dart';
@@ -27,6 +29,8 @@ enum PlaybackOp {
   sleepAfterSong,
   floatOutput,
   normalizeVolume,
+  eqEnabled,
+  eqBands,
   volume,
   quality,
   auth,
@@ -64,6 +68,8 @@ PlaybackMessage encodePlayerState(
   'sleepAfterSong': player.sleepAfterSong,
   'floatOutput': player.floatOutput,
   'normalizeVolume': player.normalizeVolume,
+  'eqEnabled': player.eqEnabled,
+  'eqBands': player.eqBands,
   'error': encodePlayerError(player.error),
 };
 
@@ -94,8 +100,17 @@ void decodePlayerState(PlayerController player, PlaybackMessage message) {
   player.sleepAfterSong = message['sleepAfterSong'] as bool;
   player.floatOutput = message['floatOutput'] as bool;
   player.normalizeVolume = message['normalizeVolume'] as bool;
+  player.eqEnabled = message['eqEnabled'] as bool;
+  final eqBands = decodeEqBands(message['eqBands']);
+  // 没变就留着原来的 List，界面按引用 select 就不会每条消息都重建
+  if (!listEquals(eqBands, player.eqBands)) player.eqBands = eqBands;
   player.error = decodePlayerError(message['error']);
 }
+
+/// JSON 里整数 dB 会变成 int。
+List<double> decodeEqBands(Object? value) => [
+  for (final v in value as List<Object?>) (v as num).toDouble(),
+];
 
 List<Object?> encodePlaybackException(Object error) => switch (error) {
   ApiError_NotLoggedIn() => ['notLoggedIn'],

@@ -235,6 +235,10 @@ class _PlaybackServer {
         player.setFloatOutput(argument as bool);
       case PlaybackOp.normalizeVolume:
         player.setNormalizeVolume(argument as bool);
+      case PlaybackOp.eqEnabled:
+        player.setEqEnabled(argument as bool);
+      case PlaybackOp.eqBands:
+        player.setEqBands(decodeEqBands(argument));
       case PlaybackOp.volume:
         await player.setVolume((argument as num).toDouble());
       case PlaybackOp.quality:

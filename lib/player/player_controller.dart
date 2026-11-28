@@ -115,6 +115,23 @@ abstract class PlayerController extends ChangeNotifier {
   static const _sleepAfterSongKey = 'sleep_after_song';
   static const _floatOutputKey = 'audio_float_output';
   static const _normalizeVolumeKey = 'volume_normalize';
+  static const _eqEnabledKey = 'eq_enabled';
+  static const _eqBandsKey = 'eq_bands';
+
+  /// 均衡器每段的中心频率（Hz），一段一个倍频程。
+  static const eqFrequencies = [
+    31,
+    62,
+    125,
+    250,
+    500,
+    1000,
+    2000,
+    4000,
+    8000,
+    16000,
+  ];
+  static const eqMaxDb = 12.0;
 
   List<Song> queue = [];
   int index = -1;
@@ -173,6 +190,23 @@ abstract class PlayerController extends ChangeNotifier {
 
   /// 按 QQ 音乐给的响度修正值把每首歌调到差不多响，见 [Song.gainDb]。
   bool normalizeVolume = api.getPref(key: _normalizeVolumeKey) == 'true';
+
+  bool eqEnabled = api.getPref(key: _eqEnabledKey) == 'true';
+
+  /// 每段的增益（dB），和 [eqFrequencies] 一一对应。
+  List<double> eqBands = _readEqBands();
+
+  static List<double> _readEqBands() {
+    final saved = api.getPref(key: _eqBandsKey)?.split(',');
+    final bands = saved?.map(double.tryParse).toList();
+    if (bands == null ||
+        bands.length != eqFrequencies.length ||
+        bands.contains(null)) {
+      return List.filled(eqFrequencies.length, 0);
+    }
+    return [for (final b in bands) b!.clamp(-eqMaxDb, eqMaxDb)];
+  }
+
   int _metadataToken = 0;
   int _qualitiesToken = 0;
 
@@ -206,6 +240,10 @@ abstract class PlayerController extends ChangeNotifier {
   void setSleepAfterSong(bool v);
   void setFloatOutput(bool v);
   void setNormalizeVolume(bool v);
+  void setEqEnabled(bool v);
+
+  /// 拖动滑条时每帧都会调。
+  void setEqBands(List<double> bands);
   Future<({int limitMb, int bytes})> audioCacheInfo();
   Future<void> setAudioCacheLimit(int mb);
   Future<void> clearAudioCache();

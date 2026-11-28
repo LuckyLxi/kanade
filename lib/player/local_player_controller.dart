@@ -89,6 +89,7 @@ class _LocalPlayerController extends PlayerController {
     _restoredRadio = null;
     if (volume != 100) unawaited(_player.setVolume(volume));
     if (floatOutput) _floatFilter = _applyFloatFilter();
+    if (eqEnabled) _queueEq();
   }
 
   final Player _player;
@@ -893,6 +894,82 @@ class _LocalPlayerController extends PlayerController {
     }
   }
 
+  @override
+  void setEqEnabled(bool v) {
+    eqEnabled = v;
+    api.setPref(key: PlayerController._eqEnabledKey, value: '$v');
+    _queueEq();
+    notifyListeners();
+  }
+
+  @override
+  void setEqBands(List<double> bands) {
+    eqBands = List.of(bands);
+    _eqSave?.cancel();
+    _eqSave = Timer(const Duration(milliseconds: 400), _saveEqBands);
+    // 放着歌每换一次滤镜都可能顿一下，拖动时最多 0.1 秒换一次，停手后再补上最后的值
+    if (_eqThrottle == null) {
+      _queueEq();
+      _eqThrottle = Timer(const Duration(milliseconds: 100), () {
+        _eqThrottle = null;
+        _queueEq();
+      });
+    }
+    notifyListeners();
+  }
+
+  Timer? _eqSave;
+  Timer? _eqThrottle;
+
+  void _saveEqBands() {
+    _eqSave = null;
+    api.setPref(
+      key: PlayerController._eqBandsKey,
+      value: eqBands.map((b) => b.toStringAsFixed(1)).join(','),
+    );
+  }
+
+  Future<void> _eqFilter = Future.value();
+
+  /// af 里现在的均衡器滤镜图，没加是 null。
+  String? _eqGraphApplied;
+
+  void _queueEq() => _eqFilter = _eqFilter.then((_) => _applyEq());
+
+  // 十段放在一个 lavfi 滤镜图里：拆成十个 mpv 滤镜时，s16 的歌到第三段就因声道布局出错被停用。
+  // af-command 会发给图里每个滤镜，没法只改一段，所以改了就用同标签的 af add 把整个图换掉。
+  // 这个 ffmpeg 没有 aresample，图里转不了格式，先用 mpv 的 format 转成滤镜要的平面浮点。
+  Future<void> _applyEq() async {
+    final native = _player.platform;
+    if (native is! NativePlayer) return;
+    final graph = eqEnabled
+        ? '@kanadeeq:lavfi=[${[for (var i = 0; i < eqBands.length; i++) 'equalizer=f=${PlayerController.eqFrequencies[i]}:t=o:w=1'
+                ':g=${eqBands[i].toStringAsFixed(1)}:r=f32'].join(',')}]'
+        : null;
+    if (graph == _eqGraphApplied) return;
+    try {
+      await native.command(switch ((graph, _eqGraphApplied)) {
+        (null, _) => ['af', 'remove', '@kanadeeqfmt,@kanadeeq'],
+        (final g?, null) => [
+          'af',
+          'add',
+          '@kanadeeqfmt:format=format=floatp,$g',
+        ],
+        (final g?, _) => ['af', 'add', g],
+      });
+      _eqGraphApplied = graph;
+    } catch (e) {
+      debugPrint('equalizer filter failed: $e');
+      // 开关跟着 af 里实际有没有均衡器走，免得显示开着却没声音变化
+      final applied = _eqGraphApplied != null;
+      if (eqEnabled != applied) {
+        eqEnabled = applied;
+        api.setPref(key: PlayerController._eqEnabledKey, value: '$applied');
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> _reloadAo() async {
     _aoReloadPending = false;
     final native = _player.platform;
@@ -964,6 +1041,11 @@ class _LocalPlayerController extends PlayerController {
     if (_volumeSave != null) {
       _volumeSave!.cancel();
       _saveVolume();
+    }
+    _eqThrottle?.cancel();
+    if (_eqSave != null) {
+      _eqSave!.cancel();
+      _saveEqBands();
     }
     for (final s in _subs) {
       s.cancel();

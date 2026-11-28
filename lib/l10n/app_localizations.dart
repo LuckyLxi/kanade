@@ -939,6 +939,18 @@ abstract class AppLocalizations {
   /// **'音量'**
   String get volume;
 
+  /// No description provided for @mute.
+  ///
+  /// In zh, this message translates to:
+  /// **'静音'**
+  String get mute;
+
+  /// No description provided for @unmute.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消静音'**
+  String get unmute;
+
   /// No description provided for @queue.
   ///
   /// In zh, this message translates to:
@@ -1376,6 +1388,48 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'以 32 位浮点格式交给系统，多数歌听不出差别'**
   String get floatOutputHint;
+
+  /// No description provided for @equalizer.
+  ///
+  /// In zh, this message translates to:
+  /// **'均衡器'**
+  String get equalizer;
+
+  /// No description provided for @equalizerHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'按频段调高或调低声音'**
+  String get equalizerHint;
+
+  /// No description provided for @equalizerOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启'**
+  String get equalizerOn;
+
+  /// No description provided for @equalizerOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get equalizerOff;
+
+  /// No description provided for @equalizerEnable.
+  ///
+  /// In zh, this message translates to:
+  /// **'启用均衡器'**
+  String get equalizerEnable;
+
+  /// No description provided for @equalizerEnableHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉得太高时，响的歌可能会破音'**
+  String get equalizerEnableHint;
+
+  /// No description provided for @equalizerReset.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置'**
+  String get equalizerReset;
 
   /// No description provided for @songFadeOff.
   ///

@@ -83,7 +83,9 @@ class _RemotePlayerController extends PlayerController {
       return;
     }
     final before = current?.mid;
+    final bands = eqBands;
     decodePlayerState(this, message);
+    if (_eqSending > 0) eqBands = bands;
     if (before != current?.mid) _refreshDisplayMetadata();
     if (current case final song?) {
       if (message['liked'] case final bool liked) {
@@ -221,6 +223,26 @@ class _RemotePlayerController extends PlayerController {
     notifyListeners();
     _ignore(_send(PlaybackOp.normalizeVolume, v));
   }
+
+  @override
+  void setEqEnabled(bool v) {
+    eqEnabled = v;
+    notifyListeners();
+    _ignore(_send(PlaybackOp.eqEnabled, v));
+  }
+
+  @override
+  void setEqBands(List<double> bands) {
+    eqBands = List.of(bands);
+    notifyListeners();
+    _eqSending++;
+    _ignore(
+      _send(PlaybackOp.eqBands, eqBands).whenComplete(() => _eqSending--),
+    );
+  }
+
+  /// 还没收到回复的均衡器改动数。播放进程先推状态再回复，这期间推来的是拖动中途的旧值。
+  int _eqSending = 0;
 
   @override
   Future<void> setVolume(double v) {

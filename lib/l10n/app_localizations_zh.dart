@@ -462,6 +462,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get volume => '音量';
 
   @override
+  String get mute => '静音';
+
+  @override
+  String get unmute => '取消静音';
+
+  @override
   String get queue => '播放队列';
 
   @override
@@ -719,6 +725,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get floatOutputHint => '以 32 位浮点格式交给系统，多数歌听不出差别';
+
+  @override
+  String get equalizer => '均衡器';
+
+  @override
+  String get equalizerHint => '按频段调高或调低声音';
+
+  @override
+  String get equalizerOn => '开启';
+
+  @override
+  String get equalizerOff => '关闭';
+
+  @override
+  String get equalizerEnable => '启用均衡器';
+
+  @override
+  String get equalizerEnableHint => '拉得太高时，响的歌可能会破音';
+
+  @override
+  String get equalizerReset => '重置';
 
   @override
   String get songFadeOff => '关闭';

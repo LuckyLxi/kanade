@@ -19,6 +19,7 @@ import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import '../update/app_update.dart';
 import 'dislike_page.dart';
+import 'equalizer_page.dart';
 import 'foryou_settings_page.dart';
 import 'color_picker_dialog.dart';
 import 'download_actions.dart';
@@ -761,6 +762,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final normalizeVolume = context.select<PlayerController, bool>(
       (p) => p.normalizeVolume,
     );
+    final eqEnabled = context.select<PlayerController, bool>(
+      (p) => p.eqEnabled,
+    );
     return [
       _Item(
         icon: Icons.high_quality_outlined,
@@ -804,6 +808,13 @@ class _SettingsPageState extends State<SettingsPage> {
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           onChanged: context.read<PlayerController>().setNormalizeVolume,
         ),
+      ),
+      _Item(
+        icon: Icons.tune_rounded,
+        title: l.equalizer,
+        hint: l.equalizerHint,
+        value: _Value(eqEnabled ? l.equalizerOn : l.equalizerOff),
+        onTap: () => Navigator.of(context).push(EqualizerPage.route()),
       ),
       if (Platform.isAndroid)
         _Item(

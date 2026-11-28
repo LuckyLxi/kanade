@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +13,7 @@ import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'desktop_queue_popup.dart';
 import 'glass.dart';
+import 'glass_dropdown.dart';
 import 'play_pause_button.dart';
 import 'player_background.dart';
 import 'player_route.dart';
@@ -509,22 +512,7 @@ class _DesktopBarContent extends StatelessWidget {
               children: [
                 DesktopQueueButton(color: muted),
                 const SizedBox(width: 4),
-                Icon(
-                  p.volume == 0
-                      ? Icons.volume_off_rounded
-                      : Icons.volume_up_rounded,
-                  size: 20,
-                  color: muted,
-                ),
-                SizedBox(
-                  width: 110,
-                  child: _ThinSlider(
-                    value: p.volume / 100,
-                    color: scheme.onSurface,
-                    label: l.volume,
-                    onChanged: (v) => p.setVolume(v * 100),
-                  ),
-                ),
+                _VolumeControl(iconColor: muted),
               ],
             ),
           ),
@@ -663,11 +651,296 @@ class _ProgressRowState extends State<_ProgressRow> {
   }
 }
 
+/// 播放栏右边的音量。点图标静音，再点回到静音前的音量。
+/// 鼠标悬停在圆点上或拖动时，圆点正上方浮出一个玻璃气泡显示音量。
+class _VolumeControl extends StatefulWidget {
+  const _VolumeControl({required this.iconColor});
+
+  final Color iconColor;
+
+  @override
+  State<_VolumeControl> createState() => _VolumeControlState();
+}
+
+class _VolumeControlState extends State<_VolumeControl>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static const _sliderWidth = 110.0;
+  static const _sliderPadding = 8.0;
+
+  /// 高度正好是两倍圆角、圆角和 [GlassDropdown] 的按钮一样，Windows 上不多编 shader。
+  static const _bubbleSize = Size(48, 36);
+  static const _bubbleRadius = 18.0;
+  static const _bubbleGap = 6.0;
+  static const _thumbRadius = 5.0;
+
+  /// 鼠标离圆点圆心这么近就算悬停在圆点上，比圆点本身大一圈好对准。
+  static const _thumbHoverRadius = 10.0;
+
+  /// 静音前的音量。音量 0 会存下来，这个也得存，不然重启后取消静音只能猜。
+  static const _unmutedVolumeKey = 'volume_before_mute';
+
+  final _sliderKey = GlobalKey();
+  final _portal = OverlayPortalController();
+  late final _shown = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 120),
+  );
+  bool _inside = false;
+  bool _hovering = false;
+  bool _dragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _shown.dispose();
+    super.dispose();
+  }
+
+  // 气泡位置是 build 时按音量条上一帧的布局算的；窗口大小变了，等这帧排好版再重算
+  @override
+  void didChangeMetrics() {
+    if (!_portal.isShowing) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _portal.isShowing) setState(() {});
+    });
+  }
+
+  /// 圆点圆心离音量条左边的距离。Slider 给了 padding 时轨道占满 padding 里面的宽度。
+  static double _thumbX(double volume) =>
+      _sliderPadding + volume / 100 * (_sliderWidth - _sliderPadding * 2);
+
+  bool _overThumb(Offset local) {
+    final box = _sliderKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return false;
+    final volume = context.read<PlayerController>().volume;
+    final center = Offset(_thumbX(volume), box.size.height / 2);
+    return (local - center).distance <= _thumbHoverRadius;
+  }
+
+  void _update({bool? hovering, bool? dragging}) {
+    final was = _hovering || _dragging;
+    _hovering = hovering ?? _hovering;
+    _dragging = dragging ?? _dragging;
+    if (was == (_hovering || _dragging)) return;
+    if (_hovering || _dragging) {
+      if (!_portal.isShowing) setState(_portal.show);
+      unawaited(_shown.forward());
+    } else {
+      unawaited(
+        _shown.reverse().orCancel.then((_) {
+          if (mounted && _portal.isShowing) setState(_portal.hide);
+        }, onError: (_) {}),
+      );
+    }
+  }
+
+  void _toggleMute(PlayerController p) {
+    if (p.volume > 0) {
+      api.setPref(key: _unmutedVolumeKey, value: p.volume.toStringAsFixed(1));
+      unawaited(p.setVolume(0));
+    } else {
+      final saved = double.tryParse(api.getPref(key: _unmutedVolumeKey) ?? '');
+      // 没点过静音、是拖到 0 的，别一下回到最响
+      unawaited(p.setVolume(saved ?? 50));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.read<PlayerController>();
+    final volume = context.select<PlayerController, double>((p) => p.volume);
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return OverlayPortal(
+      overlayLocation: OverlayChildLocation.rootOverlay,
+      controller: _portal,
+      overlayChildBuilder: (context) => _buildBubble(context, volume),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: volume == 0 ? l.unmute : l.mute,
+            onPressed: () => _toggleMute(p),
+            iconSize: 20,
+            padding: EdgeInsets.zero,
+            constraints: BoxConstraints.tight(const Size.square(32)),
+            icon: Icon(
+              volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+              color: widget.iconColor,
+            ),
+          ),
+          MouseRegion(
+            onEnter: (_) => _inside = true,
+            onHover: (e) => _update(hovering: _overThumb(e.localPosition)),
+            onExit: (_) {
+              _inside = false;
+              _update(hovering: false);
+            },
+            child: SizedBox(
+              key: _sliderKey,
+              width: _sliderWidth,
+              child: _ThinSlider(
+                value: volume / 100,
+                color: scheme.onSurface,
+                label: l.volume,
+                onChangeStart: (_) => _update(dragging: true),
+                onChanged: (v) => p.setVolume(v * 100),
+                // 拖动时圆点跟着鼠标，松手时鼠标还在音量条上就还在圆点上
+                onChangeEnd: (_) => _update(hovering: _inside, dragging: false),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBubble(BuildContext context, double volume) {
+    final overlay =
+        Overlay.of(context, rootOverlay: true).context.findRenderObject()
+            as RenderBox?;
+    final slider = _sliderKey.currentContext?.findRenderObject() as RenderBox?;
+    if (overlay == null || slider == null || !slider.hasSize) {
+      return const SizedBox.shrink();
+    }
+    final thumb = slider.localToGlobal(
+      Offset(_thumbX(volume), slider.size.height / 2),
+      ancestor: overlay,
+    );
+    final dpr = View.of(context).devicePixelRatio;
+    double snap(double x) => (x * dpr).roundToDouble() / dpr;
+    final scheme = Theme.of(context).colorScheme;
+    final settings = KanadeGlass.surfaceSettings(
+      context,
+      quality: KanadeGlass.navigationQuality,
+    ).copyWith(glassColor: scheme.surfaceContainerHigh.withValues(alpha: 0.82));
+    return IgnorePointer(
+      child: Stack(
+        children: [
+          Positioned(
+            left: snap(thumb.dx - _bubbleSize.width / 2),
+            top: snap(
+              thumb.dy - _thumbRadius - _bubbleGap - _bubbleSize.height,
+            ),
+            width: _bubbleSize.width,
+            height: _bubbleSize.height,
+            child: AnimatedBuilder(
+              animation: _shown,
+              builder: (context, child) => GlassContainer(
+                useOwnLayer: true,
+                settings: GlassDropdownState.dissolve(
+                  settings,
+                  1 - _shown.value,
+                ),
+                quality: KanadeGlass.navigationQuality,
+                shape: const LiquidRoundedRectangle(
+                  borderRadius: _bubbleRadius,
+                ),
+                child: Opacity(opacity: _shown.value, child: child),
+              ),
+              child: Center(
+                child: _RollingNumber(
+                  value: volume.round(),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 数字变化时每一位单独滚动：变大时新数字从下面滚上来，变小时从上面滚下来。
+class _RollingNumber extends StatefulWidget {
+  const _RollingNumber({required this.value, required this.style});
+
+  final int value;
+  final TextStyle style;
+
+  @override
+  State<_RollingNumber> createState() => _RollingNumberState();
+}
+
+class _RollingNumberState extends State<_RollingNumber> {
+  /// 每一位（从右数第几位）上次变的时候往哪滚：1 是变大，新数字从下面滚上来。
+  final _dirs = <int, double>{};
+
+  /// 滚出去的数字一离开就定下方向，之后来回拖也不再掉头。
+  final _exitDirs = Expando<double>();
+
+  @override
+  void didUpdateWidget(_RollingNumber old) {
+    super.didUpdateWidget(old);
+    if (widget.value == old.value) return;
+    final dir = widget.value > old.value ? 1.0 : -1.0;
+    final now = '${widget.value}';
+    final before = '${old.value}';
+    for (var place = 1; place <= now.length; place++) {
+      if (place > before.length ||
+          now[now.length - place] != before[before.length - place]) {
+        _dirs[place] = dir;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final digits = '${widget.value}';
+    return ClipRect(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [for (var i = 0; i < digits.length; i++) _digit(digits, i)],
+      ),
+    );
+  }
+
+  Widget _digit(String digits, int i) {
+    final place = digits.length - i;
+    final dir = _dirs[place] ?? 1.0;
+    final text = Text(digits[i], key: ValueKey(digits[i]), style: widget.style);
+    // 按从右数第几位给 key，位数变了个位也还是原来那一格
+    return KeyedSubtree(
+      key: ValueKey(place),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        // 按引用认新数字：3→4→3 时滚出去的旧 3 和新 3 的 key 一样
+        transitionBuilder: (child, animation) => SlideTransition(
+          position: Tween(
+            begin: Offset(
+              0,
+              identical(child, text) ? dir : (_exitDirs[child] ??= -dir),
+            ),
+            end: Offset.zero,
+          ).animate(animation),
+          child: FadeTransition(opacity: animation, child: child),
+        ),
+        child: text,
+      ),
+    );
+  }
+}
+
 class _ThinSlider extends StatelessWidget {
   const _ThinSlider({
     required this.value,
     required this.color,
     required this.onChanged,
+    this.onChangeStart,
     this.onChangeEnd,
     this.label,
     this.mark,
@@ -676,6 +949,7 @@ class _ThinSlider extends StatelessWidget {
   final double value;
   final Color color;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeStart;
   final ValueChanged<double>? onChangeEnd;
   final String? label;
 
@@ -700,6 +974,7 @@ class _ThinSlider extends StatelessWidget {
       child: Slider(
         value: value,
         onChanged: onChanged,
+        onChangeStart: onChangeStart,
         onChangeEnd: onChangeEnd,
         semanticFormatterCallback: label == null
             ? null

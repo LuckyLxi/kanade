@@ -491,6 +491,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get volume => 'Volume';
 
   @override
+  String get mute => 'Mute';
+
+  @override
+  String get unmute => 'Unmute';
+
+  @override
   String get queue => 'Queue';
 
   @override
@@ -760,6 +766,27 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get floatOutputHint =>
       'Sends audio to the system as 32-bit float; most songs sound the same';
+
+  @override
+  String get equalizer => 'Equalizer';
+
+  @override
+  String get equalizerHint => 'Boost or cut each frequency band';
+
+  @override
+  String get equalizerOn => 'On';
+
+  @override
+  String get equalizerOff => 'Off';
+
+  @override
+  String get equalizerEnable => 'Enable equalizer';
+
+  @override
+  String get equalizerEnableHint => 'Large boosts may distort loud songs';
+
+  @override
+  String get equalizerReset => 'Reset';
 
   @override
   String get songFadeOff => 'Off';
