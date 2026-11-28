@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
@@ -20,6 +21,7 @@ import 'audio_source.dart';
 import 'player_error.dart';
 import 'playback_messages.dart';
 import 'player_session_store.dart';
+import 'smart_shuffle.dart';
 
 part 'local_player_controller.dart';
 part 'remote_player_controller.dart';
@@ -87,10 +89,12 @@ enum PlayNextResult { queued, started, current }
 
 /// 两种播放实现共用的状态与展示元数据，不持有本地播放器。
 abstract class PlayerController extends ChangeNotifier {
+  /// [isLiked] 给智能随机加分用。
   factory PlayerController(
     AuthController auth, {
     bool loadDisplayMetadata,
     Player? player,
+    bool Function(Song)? isLiked,
   }) = _LocalPlayerController;
 
   factory PlayerController.android(
@@ -110,6 +114,7 @@ abstract class PlayerController extends ChangeNotifier {
   final _sessionStore = PlayerSessionStore();
   static const _defaultQualityKey = 'default_quality';
   static const _modeKey = 'play_mode';
+  static const _smartShuffleKey = 'smart_shuffle';
   static const _volumeKey = 'volume';
   static const _fadeKey = 'song_fade_seconds';
   static const _sleepAfterSongKey = 'sleep_after_song';
@@ -152,6 +157,9 @@ abstract class PlayerController extends ChangeNotifier {
   PlayMode mode =
       PlayMode.values.asNameMap()[api.getPref(key: _modeKey)] ??
       PlayMode.sequence;
+
+  /// 随机模式按播放记录一轮一轮排顺序，见 [shuffleRound]；关着时每次从整个队列随便抽一首。
+  bool smartShuffle = api.getPref(key: _smartShuffleKey) == 'true';
   bool playing = false;
 
   /// 进度还在走。暂停淡出时 [playing] 已经是 false，声音和进度要等淡完才停。
@@ -210,7 +218,9 @@ abstract class PlayerController extends ChangeNotifier {
   int _metadataToken = 0;
   int _qualitiesToken = 0;
 
-  Future<void> playList(List<Song> songs, int start);
+  /// [start] 为 null 时按播放模式选第一首（随机播放）。“播放全部”这类不是点了某首的，
+  /// [picked] 传 false，智能随机不把它当成用户选的。
+  Future<void> playList(List<Song> songs, int? start, {bool picked = true});
   Future<void> playRadio(RadioSource source, {List<Song>? first});
   PlayNextResult playNext(Song song);
   Future<void> playAt(int i);
@@ -230,6 +240,7 @@ abstract class PlayerController extends ChangeNotifier {
   /// 播放进程重启后交回原来的进度：只记下位置，不开始播放。
   Future<void> restorePosition(Duration d);
   void setMode(PlayMode m);
+  void setSmartShuffle(bool v);
   void cycleMode() =>
       setMode(PlayMode.values[(mode.index + 1) % PlayMode.values.length]);
   void setDefaultQuality(Quality q);

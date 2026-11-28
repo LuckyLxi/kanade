@@ -762,6 +762,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final normalizeVolume = context.select<PlayerController, bool>(
       (p) => p.normalizeVolume,
     );
+    final smartShuffle = context.select<PlayerController, bool>(
+      (p) => p.smartShuffle,
+    );
     final eqEnabled = context.select<PlayerController, bool>(
       (p) => p.eqEnabled,
     );
@@ -795,6 +798,18 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Text(_fadeText(l, s)),
             ),
         ],
+      ),
+      _Item(
+        icon: Icons.shuffle_rounded,
+        title: l.smartShuffle,
+        hint: l.smartShuffleHint,
+        onTap: () =>
+            context.read<PlayerController>().setSmartShuffle(!smartShuffle),
+        trailing: Switch(
+          value: smartShuffle,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          onChanged: context.read<PlayerController>().setSmartShuffle,
+        ),
       ),
       _Item(
         icon: Icons.volume_up_outlined,

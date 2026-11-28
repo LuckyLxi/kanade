@@ -108,7 +108,10 @@ class AppProviders extends StatelessWidget {
                   context.read<LocaleController>(),
                   connection,
                 ),
-                null => PlayerController(context.read<AuthController>()),
+                null => PlayerController(
+                  context.read<AuthController>(),
+                  isLiked: context.read<LibraryController>().isLiked,
+                ),
               },
         ),
         ChangeNotifierProvider(

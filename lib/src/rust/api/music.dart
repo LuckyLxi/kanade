@@ -507,6 +507,17 @@ Future<void> logout() => RustLib.instance.api.crateApiMusicLogout();
 
 Future<void> clearCache() => RustLib.instance.api.crateApiMusicClearCache();
 
+Future<void> recordPlay({required PlayRecord record}) =>
+    RustLib.instance.api.crateApiMusicRecordPlay(record: record);
+
+/// `since` 之后的播放记录（Unix 秒），按时间先后。
+Future<List<PlayRecord>> getPlayLog({required PlatformInt64 since}) =>
+    RustLib.instance.api.crateApiMusicGetPlayLog(since: since);
+
+/// `since`（Unix 秒）之后自己下载的歌（mid），重装后找回来的不算。
+Future<List<String>> getDownloadsSince({required PlatformInt64 since}) =>
+    RustLib.instance.api.crateApiMusicGetDownloadsSince(since: since);
+
 /// 读取界面偏好（如语言），存放在 kv 表的 `pref:` 前缀下。
 String? getPref({required String key}) =>
     RustLib.instance.api.crateApiMusicGetPref(key: key);

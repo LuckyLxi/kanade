@@ -7,6 +7,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::api::types::PlayRecord;
+
+/// 播放记录只留这么多天，智能随机看得最远的也就几周。
+const PLAY_LOG_DAYS: i64 = 90;
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -39,7 +44,12 @@ impl Store {
                  mid TEXT NOT NULL, quality TEXT NOT NULL, file TEXT NOT NULL,
                  size INTEGER NOT NULL, last_used INTEGER NOT NULL,
                  PRIMARY KEY (mid, quality));
-             CREATE TABLE IF NOT EXISTS download (mid TEXT PRIMARY KEY, data TEXT NOT NULL, created INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS download (mid TEXT PRIMARY KEY, data TEXT NOT NULL, created INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS play_log (
+                 at INTEGER NOT NULL, mid TEXT NOT NULL, singers TEXT NOT NULL, genre INTEGER NOT NULL,
+                 listened INTEGER NOT NULL, completed INTEGER NOT NULL, shuffle INTEGER NOT NULL,
+                 picked INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS play_log_at ON play_log (at);",
         )?;
         conn.execute("DELETE FROM cache WHERE expires_at < ?1", params![now()])?;
         Ok(Self { conn: Mutex::new(conn) })
@@ -180,6 +190,41 @@ impl Store {
         let _ = self.conn.lock().unwrap().execute("DELETE FROM download WHERE mid = ?1", params![mid]);
     }
 
+    /// 记一次播放，顺便删掉 [PLAY_LOG_DAYS] 天以前的。
+    pub fn play_log_add(&self, r: &PlayRecord) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO play_log (at, mid, singers, genre, listened, completed, shuffle, picked)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![r.at, r.mid, r.singer_mids.join(","), r.genre, r.listened_secs, r.completed, r.shuffle, r.picked],
+        )?;
+        conn.execute("DELETE FROM play_log WHERE at < ?1", params![r.at - PLAY_LOG_DAYS * 86400])?;
+        Ok(())
+    }
+
+    /// `since` 之后的播放记录，按时间先后。
+    pub fn play_log_since(&self, since: i64) -> Result<Vec<PlayRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT at, mid, singers, genre, listened, completed, shuffle, picked FROM play_log
+             WHERE at >= ?1 ORDER BY at, rowid",
+        )?;
+        let rows = stmt.query_map(params![since], |r| {
+            let singers: String = r.get(2)?;
+            Ok(PlayRecord {
+                at: r.get(0)?,
+                mid: r.get(1)?,
+                singer_mids: singers.split(',').filter(|s| !s.is_empty()).map(Into::into).collect(),
+                genre: r.get(3)?,
+                listened_secs: r.get(4)?,
+                completed: r.get(5)?,
+                shuffle: r.get(6)?,
+                picked: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn kv_get(&self, key: &str) -> Option<String> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT value FROM kv WHERE key = ?1", params![key], |r| r.get(0))
@@ -214,6 +259,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::Store;
+    use crate::api::types::PlayRecord;
     use std::sync::Barrier;
 
     #[test]
@@ -234,5 +280,29 @@ mod tests {
         });
         drop((first, second));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn play_log_round_trips_and_drops_old_rows() {
+        let store = Store::in_memory().unwrap();
+        let record = |at: i64, mid: &str, singers: &[&str]| PlayRecord {
+            at,
+            mid: mid.into(),
+            singer_mids: singers.iter().map(|s| s.to_string()).collect(),
+            genre: 34,
+            listened_secs: 12,
+            completed: false,
+            shuffle: true,
+            picked: false,
+        };
+        store.play_log_add(&record(1_000, "old", &["a"])).unwrap();
+        store.play_log_add(&record(1_000 + 100 * 86400, "new", &["a", "b"])).unwrap();
+        store.play_log_add(&record(1_000 + 100 * 86400 + 1, "local", &[])).unwrap();
+        let rows = store.play_log_since(0).unwrap();
+        assert_eq!(rows.iter().map(|r| r.mid.as_str()).collect::<Vec<_>>(), ["new", "local"]);
+        assert_eq!(rows[0].singer_mids, ["a", "b"]);
+        assert!(rows[1].singer_mids.is_empty());
+        assert!(rows[0].shuffle && !rows[0].completed && !rows[0].picked);
+        assert_eq!((rows[0].genre, rows[0].listened_secs), (34, 12));
     }
 }

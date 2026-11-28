@@ -761,6 +761,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Plays every song at about the same loudness, using QQ Music\'s loudness data';
 
   @override
+  String get smartShuffle => 'Smart shuffle';
+
+  @override
+  String get smartShuffleHint =>
+      'In shuffle, plays songs you finish more often, holds back ones you skip or played a lot lately, and spaces out songs by the same artist';
+
+  @override
   String get floatOutput => '32-bit float output';
 
   @override

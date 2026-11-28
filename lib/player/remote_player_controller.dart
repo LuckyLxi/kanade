@@ -104,8 +104,8 @@ class _RemotePlayerController extends PlayerController {
       songs.map(songToJson).toList();
 
   @override
-  Future<void> playList(List<Song> songs, int start) =>
-      _send(PlaybackOp.playList, [_songs(songs), start]);
+  Future<void> playList(List<Song> songs, int? start, {bool picked = true}) =>
+      _send(PlaybackOp.playList, [_songs(songs), start, picked]);
 
   @override
   Future<void> playRadio(RadioSource source, {List<Song>? first}) => _send(
@@ -179,6 +179,13 @@ class _RemotePlayerController extends PlayerController {
     mode = m;
     notifyListeners();
     _ignore(_send(PlaybackOp.mode, m.name));
+  }
+
+  @override
+  void setSmartShuffle(bool v) {
+    smartShuffle = v;
+    notifyListeners();
+    _ignore(_send(PlaybackOp.smartShuffle, v));
   }
 
   @override

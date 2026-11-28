@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -99,6 +100,8 @@ abstract final class AppUpdate {
     } on ProcessException {
       return false;
     }
+    // exit 不走正常退出：先让退出监听收尾（记下正在放的这首、关掉系统媒体卡片）
+    await WidgetsBinding.instance.handleRequestAppExit();
     // exit 不走原生的析构，托盘图标要自己删，不然残留到鼠标划过才消失
     await DesktopSettings.channel.invokeMethod('removeTray');
     exit(0);

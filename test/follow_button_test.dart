@@ -40,7 +40,11 @@ class _Auth extends ChangeNotifier implements AuthController {
   }
 }
 
-Future<void> _show(WidgetTester tester, _Auth auth, Future<void> Function(bool) submit) async {
+Future<void> _show(
+  WidgetTester tester,
+  _Auth auth,
+  Future<void> Function(bool) submit,
+) async {
   bool followed = false;
   await tester.pumpWidget(
     ChangeNotifierProvider<AuthController>.value(
@@ -66,7 +70,9 @@ Future<void> _show(WidgetTester tester, _Auth auth, Future<void> Function(bool) 
 }
 
 void main() {
-  testWidgets('follow waits for success and prevents duplicate submissions', (tester) async {
+  testWidgets('follow waits for success and prevents duplicate submissions', (
+    tester,
+  ) async {
     final pending = Completer<void>();
     var calls = 0;
     await _show(tester, _Auth(), (value) {
@@ -76,7 +82,10 @@ void main() {
     });
     await tester.tap(find.text('关注'));
     await tester.pump();
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
     expect(find.text('已关注'), findsNothing);
     await tester.tap(find.text('关注'));
     expect(calls, 1);
@@ -85,12 +94,17 @@ void main() {
     expect(find.text('已关注'), findsOneWidget);
   });
 
-  testWidgets('failed follow retains the previous state and offers retry', (tester) async {
+  testWidgets('failed follow retains the previous state and offers retry', (
+    tester,
+  ) async {
     await _show(tester, _Auth(), (_) async => throw StateError('rejected'));
     await tester.tap(find.text('关注'));
     await tester.pump();
     expect(find.text('已关注'), findsNothing);
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNotNull);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNotNull,
+    );
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
   });

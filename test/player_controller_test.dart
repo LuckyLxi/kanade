@@ -95,6 +95,19 @@ class _Api implements RustLibApi {
     return [_song(2), _song(3)];
   }
 
+  final playLog = <PlayRecord>[];
+  @override
+  Future<List<PlayRecord>> crateApiMusicGetPlayLog({
+    required int since,
+  }) async => List.of(playLog);
+  @override
+  Future<List<String>> crateApiMusicGetDownloadsSince({
+    required int since,
+  }) async => [];
+  @override
+  Future<void> crateApiMusicRecordPlay({required PlayRecord record}) async =>
+      playLog.add(record);
+
   void complete(int id) {
     lyrics[id]!.complete(Lyric(lines: const [], plain: 'lyric$id'));
     choruses[id]!.complete(
@@ -114,6 +127,7 @@ class _Api implements RustLibApi {
     unavailable.clear();
     audioRequests.clear();
     radarPages.clear();
+    playLog.clear();
   }
 
   @override
@@ -208,6 +222,7 @@ PlaybackMessage _snapshot(List<Song> queue, int index) => {
   'sleepAfterSong': false,
   'floatOutput': false,
   'normalizeVolume': false,
+  'smartShuffle': false,
   'eqEnabled': false,
   // 过 JSON 后整数 dB 是 int
   'eqBands': List.filled(PlayerController.eqFrequencies.length, 0),
@@ -431,13 +446,16 @@ void main() {
           'hasFlac': true,
           'mvVid': '',
           'gainDb': 0.0,
+          'genre': 0,
         },
       ],
       0,
+      true,
     ]);
     await player.pause();
     await player.seek(const Duration(seconds: 5));
     player.setMode(PlayMode.shuffle);
+    player.setSmartShuffle(true);
     player.setSleepTimer(const Duration(minutes: 1));
     await player.setVolume(25);
     player.setNormalizeVolume(true);
@@ -446,10 +464,11 @@ void main() {
       ..[3] = 4.5;
     player.setEqBands(bands);
     await tester.pump();
-    expect(connection.calls.skip(1).take(7), [
+    expect(connection.calls.skip(1).take(8), [
       ('pause', null),
       ('seek', 5000),
       ('mode', 'shuffle'),
+      ('smartShuffle', true),
       ('sleep', 60),
       ('volume', 25.0),
       ('normalizeVolume', true),
@@ -458,7 +477,7 @@ void main() {
     // record 里的 List 按引用比，单独比内容
     expect(connection.calls.last.$1, 'eqBands');
     expect(connection.calls.last.$2, bands);
-    expect(connection.calls, hasLength(9));
+    expect(connection.calls, hasLength(10));
     expect(player.volume, 25);
     player.dispose();
     library.dispose();
@@ -574,6 +593,192 @@ void main() {
     expect(player.current?.mid, 'm4');
     await player.next();
     expect(player.current?.mid, 'm3');
+  });
+
+  testWidgets('the later of two smart shuffle plays wins', (tester) async {
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    player.setMode(PlayMode.shuffle);
+    player.setSmartShuffle(true);
+    final first = player.playList([
+      for (var i = 1; i <= 4; i++) _song(i),
+    ], null);
+    final second = player.playList([
+      for (var i = 11; i <= 14; i++) _song(i),
+    ], null);
+    await Future.wait([first, second]);
+    expect(player.queue.first.mid, 'm11');
+    expect(int.parse(player.current!.mid.substring(1)), greaterThan(10));
+  });
+
+  testWidgets('smart shuffle skips failed songs along the round', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    addTearDown(auth.dispose);
+    // 顺着列表跳的话，放不了的那几首一定是连到 m11 的一串连号；按这一轮跳，偶尔才会这样
+    var sequential = 0;
+    const trials = 10;
+    for (var t = 0; t < trials; t++) {
+      api.reset();
+      final player = PlayerController(
+        auth,
+        player: _Engine(),
+        loadDisplayMetadata: false,
+      );
+      await player.playList([for (var i = 1; i <= 12; i++) _song(i)], 0);
+      player.setMode(PlayMode.shuffle);
+      player.setSmartShuffle(true);
+      api.unavailable.addAll([for (var i = 2; i <= 11; i++) 'm$i']);
+      api.audioRequests.clear();
+      await player.next();
+      expect(player.current!.mid, 'm12');
+      final tried = [
+        for (final m in api.audioRequests) int.parse(m.substring(1)),
+      ];
+      expect(tried.toSet(), hasLength(tried.length));
+      // 只记取不到缓存的，m12 不在里面
+      if (tried.isEmpty ||
+          tried.join() == [for (var i = tried.first; i <= 11; i++) i].join()) {
+        sequential++;
+      }
+      player.dispose();
+    }
+    expect(sequential, lessThan(trials));
+  });
+
+  testWidgets('smart shuffle plays every song once per round', (tester) async {
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([for (var i = 1; i <= 8; i++) _song(i)], 0);
+    player.setMode(PlayMode.shuffle);
+    player.setSmartShuffle(true);
+    final played = {player.current!.mid};
+    for (var i = 0; i < 7; i++) {
+      await player.next();
+      played.add(player.current!.mid);
+    }
+    expect(played, hasLength(8));
+    final last = player.current!.mid;
+    await player.next();
+    expect(player.current!.mid, isNot(last));
+  });
+
+  testWidgets('smart shuffle play starts the round with its first song', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    player.setMode(PlayMode.shuffle);
+    player.setSmartShuffle(true);
+    await player.playList([for (var i = 1; i <= 8; i++) _song(i)], null);
+    final played = {player.current!.mid};
+    for (var i = 0; i < 7; i++) {
+      await player.next();
+      played.add(player.current!.mid);
+    }
+    expect(played, hasLength(8));
+  });
+
+  testWidgets('leaving shuffle while a round is built follows the new mode', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([for (var i = 1; i <= 8; i++) _song(i)], 2);
+    player.setMode(PlayMode.shuffle);
+    player.setSmartShuffle(true);
+    final pending = player.next();
+    player.setMode(PlayMode.sequence);
+    await pending;
+    expect(player.current!.mid, 'm4');
+  });
+
+  testWidgets('a smart shuffle next overtaken by a tap keeps the tapped song', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([for (var i = 1; i <= 8; i++) _song(i)], 0);
+    player.setMode(PlayMode.shuffle);
+    player.setSmartShuffle(true);
+    // 第一次下一首要先读播放记录排一轮，读的时候点了别的歌
+    final pending = player.next();
+    await player.playAt(5);
+    await pending;
+    expect(player.current!.mid, 'm6');
+  });
+
+  testWidgets('a play-next song stays in the smart round after a tap', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([for (var i = 1; i <= 8; i++) _song(i)], 0);
+    player.setMode(PlayMode.shuffle);
+    player.setSmartShuffle(true);
+    await player.next();
+    player.playNext(_song(9));
+    // 手动点了别的歌，插队不算数了；这一轮还剩 6 首，其中要有它
+    await player.playAt(
+      player.queue.indexWhere(
+        (s) => s.mid != 'm9' && s.mid != 'm1' && s.mid != player.current!.mid,
+      ),
+    );
+    final played = <String>{};
+    for (var i = 0; i < 6; i++) {
+      await player.next();
+      played.add(player.current!.mid);
+    }
+    expect(played, contains('m9'));
   });
 
   testWidgets('shuffle previous walks back through played songs', (

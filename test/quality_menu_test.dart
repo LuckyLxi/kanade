@@ -17,9 +17,21 @@ class _Player extends ChangeNotifier implements PlayerController {
       reason: QualityUnavailableReason.noPermission,
     ),
     QualityOption(quality: Quality.high, available: true),
-    QualityOption(quality: Quality.aicodec, available: false, reason: QualityUnavailableReason.unsupported),
-    QualityOption(quality: Quality.dts, available: false, reason: QualityUnavailableReason.unverified),
-    QualityOption(quality: Quality.hires, available: false, reason: QualityUnavailableReason.fileUnavailable),
+    QualityOption(
+      quality: Quality.aicodec,
+      available: false,
+      reason: QualityUnavailableReason.unsupported,
+    ),
+    QualityOption(
+      quality: Quality.dts,
+      available: false,
+      reason: QualityUnavailableReason.unverified,
+    ),
+    QualityOption(
+      quality: Quality.hires,
+      available: false,
+      reason: QualityUnavailableReason.fileUnavailable,
+    ),
   ];
 
   @override
@@ -50,7 +62,11 @@ class _Player extends ChangeNotifier implements PlayerController {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<void> _showMenu(WidgetTester tester, _Player player, {Locale locale = const Locale('zh')}) async {
+Future<void> _showMenu(
+  WidgetTester tester,
+  _Player player, {
+  Locale locale = const Locale('zh'),
+}) async {
   await tester.pumpWidget(
     ChangeNotifierProvider<PlayerController>.value(
       value: player,
@@ -59,7 +75,9 @@ Future<void> _showMenu(WidgetTester tester, _Player player, {Locale locale = con
         localizationsDelegates: localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         // 菜单从按钮往上长，按钮放在下方，展开后的选项才在屏幕里点得到
-        home: const Scaffold(body: Align(alignment: Alignment(0, 0.8), child: QualityMenu())),
+        home: const Scaffold(
+          body: Align(alignment: Alignment(0, 0.8), child: QualityMenu()),
+        ),
       ),
     ),
   );
@@ -99,7 +117,11 @@ void main() {
   testWidgets('没有可播放档位时显示空状态', (tester) async {
     final player = _Player()
       ..qualityOptions = const [
-        QualityOption(quality: Quality.lossless, available: false, reason: QualityUnavailableReason.noPermission),
+        QualityOption(
+          quality: Quality.lossless,
+          available: false,
+          reason: QualityUnavailableReason.noPermission,
+        ),
       ];
     addTearDown(player.dispose);
     await _showMenu(tester, player);

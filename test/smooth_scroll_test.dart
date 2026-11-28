@@ -24,7 +24,9 @@ void main() {
 
   Future<void> wheel(WidgetTester tester, double dy) async {
     final pointer = TestPointer(1, PointerDeviceKind.mouse);
-    await tester.sendEventToBinding(pointer.hover(tester.getCenter(find.byType(ListView))));
+    await tester.sendEventToBinding(
+      pointer.hover(tester.getCenter(find.byType(ListView))),
+    );
     await tester.sendEventToBinding(pointer.scroll(Offset(0, dy)));
   }
 

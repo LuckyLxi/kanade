@@ -147,8 +147,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
                       backgroundColor: scheme.primaryContainer,
                       foregroundColor: scheme.onPrimaryContainer,
                     ),
-                    onPressed: () =>
-                        context.read<PlayerController>().playList(songs, 0),
+                    onPressed: () => context.read<PlayerController>().playList(
+                      songs,
+                      0,
+                      picked: false,
+                    ),
                     icon: const Icon(Icons.play_arrow_rounded, size: 26),
                   ),
                   const SizedBox(width: 10),

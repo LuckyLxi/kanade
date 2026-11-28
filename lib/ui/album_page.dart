@@ -180,6 +180,7 @@ class _Head extends StatelessWidget {
                       : () => context.read<PlayerController>().playList(
                           d.songs,
                           0,
+                          picked: false,
                         ),
                   icon: const Icon(Icons.play_arrow_rounded),
                   label: Text(l.playAll(d.songs.length)),

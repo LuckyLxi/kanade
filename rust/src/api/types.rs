@@ -30,6 +30,26 @@ pub struct Song {
     /// 音量均衡要调的分贝数，QQ 给的修正值按峰值限制过、调大不会爆音；0 是不调。
     #[frb(default = 0.0)]
     pub gain_db: f64,
+    /// QQ 音乐的流派编号，0 是没分类（本地歌和旧数据也是 0）。
+    #[frb(default = 0)]
+    pub genre: i32,
+}
+
+/// 一次播放的记录，智能随机按它给歌、歌手和流派打分。
+#[derive(Debug, Clone)]
+pub struct PlayRecord {
+    /// 开始放的时间，Unix 秒。
+    pub at: i64,
+    pub mid: String,
+    pub singer_mids: Vec<String>,
+    pub genre: i32,
+    pub listened_secs: u32,
+    /// 放到了结尾，而不是中途换了歌。
+    pub completed: bool,
+    /// 放的时候是随机模式。
+    pub shuffle: bool,
+    /// 用户自己点的，或是加进“下一首播放”的。
+    pub picked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

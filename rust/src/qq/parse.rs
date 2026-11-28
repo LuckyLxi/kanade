@@ -90,6 +90,7 @@ pub fn song(v: &Value) -> Option<Song> {
         has_flac: n(&file["size_flac"]) > 0 || n(&v["sizeflac"]) > 0,
         mv_vid: s(&v["mv"]["vid"]),
         gain_db: gain_db(&v["volume"]),
+        genre: n(&v["genre"]) as i32,
     })
 }
 
@@ -127,5 +128,11 @@ mod tests {
         assert_eq!(gain(3.0, 0.0), 0.0);
         assert_eq!(gain(-4.0, 0.0), -4.0);
         assert_eq!(song(&json!({"mid": "m"})).unwrap().gain_db, 0.0);
+    }
+
+    #[test]
+    fn genre_defaults_to_unclassified() {
+        assert_eq!(song(&json!({"mid": "m", "genre": 34})).unwrap().genre, 34);
+        assert_eq!(song(&json!({"mid": "m"})).unwrap().genre, 0);
     }
 }

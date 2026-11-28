@@ -82,7 +82,11 @@ class _Player extends ChangeNotifier implements PlayerController {
   int? start;
 
   @override
-  Future<void> playList(List<Song> songs, int start) async {
+  Future<void> playList(
+    List<Song> songs,
+    int? start, {
+    bool picked = true,
+  }) async {
     played = songs;
     this.start = start;
   }

@@ -721,6 +721,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get normalizeVolumeHint => '按 QQ 音乐给的响度把每首歌调到差不多响';
 
   @override
+  String get smartShuffle => '智能随机';
+
+  @override
+  String get smartShuffleHint => '随机播放时多放常听完的歌，少放常切掉的和最近听多了的，同一歌手的歌隔开放';
+
+  @override
   String get floatOutput => '32 位浮点输出';
 
   @override

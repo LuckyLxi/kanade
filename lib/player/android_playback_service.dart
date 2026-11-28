@@ -30,7 +30,11 @@ Future<void> runAndroidPlayback() async {
   final auth = AuthController(watchSession: false);
   final library = LibraryController(auth);
   final locale = LocaleController();
-  final player = PlayerController(auth, loadDisplayMetadata: false);
+  final player = PlayerController(
+    auth,
+    loadDisplayMetadata: false,
+    isLiked: library.isLiked,
+  );
   // 悬浮歌词的设置，界面进程那份改了会让这边重读
   final lyrics = LyricsWindowSettings();
   final lyricSettings = LyricSettings();
@@ -185,7 +189,11 @@ class _PlaybackServer {
     switch (PlaybackOp.values.byName(method)) {
       case PlaybackOp.playList:
         final args = argument as List<Object?>;
-        await player.playList(_songs(args[0]), args[1] as int);
+        await player.playList(
+          _songs(args[0]),
+          args[1] as int?,
+          picked: args[2] as bool,
+        );
       case PlaybackOp.playRadio:
         final args = argument as List<Object?>;
         await player.playRadio(
@@ -235,6 +243,8 @@ class _PlaybackServer {
         player.setFloatOutput(argument as bool);
       case PlaybackOp.normalizeVolume:
         player.setNormalizeVolume(argument as bool);
+      case PlaybackOp.smartShuffle:
+        player.setSmartShuffle(argument as bool);
       case PlaybackOp.eqEnabled:
         player.setEqEnabled(argument as bool);
       case PlaybackOp.eqBands:

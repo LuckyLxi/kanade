@@ -284,7 +284,7 @@ class _SearchPageState extends State<SearchPage> {
     final player = context.read<PlayerController>();
     try {
       final songs = await api.getSingerSongs(mid: mid, begin: 0, num: 50);
-      if (songs.isNotEmpty) await player.playList(songs, 0);
+      if (songs.isNotEmpty) await player.playList(songs, 0, picked: false);
     } catch (e) {
       if (mounted) {
         showToast(

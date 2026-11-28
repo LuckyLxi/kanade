@@ -19,11 +19,44 @@ class _Attempt {
   final int urlToken;
 }
 
+/// 正在放的这首，换歌或放完时记进播放记录。
+class _PlayLog {
+  _PlayLog(
+    this.song,
+    this.token, {
+    required this.picked,
+    required this.shuffle,
+  });
+
+  final Song song;
+  final int token;
+  final bool picked;
+  final bool shuffle;
+  final int at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  /// 真的放起来了；取不到音源被跳过的不记。
+  bool started = false;
+
+  /// 实际放了多久，拖进度跳过的那段不算。
+  Duration heard = Duration.zero;
+  Duration? _last;
+
+  void advance(Duration p) {
+    final last = _last;
+    _last = p;
+    if (last == null) return;
+    final d = p - last;
+    // 正常播放每次进度只走一小段，拖进度会一下跳很远
+    if (d > Duration.zero && d < const Duration(seconds: 2)) heard += d;
+  }
+}
+
 class _LocalPlayerController extends PlayerController {
   _LocalPlayerController(
     super.auth, {
     super.loadDisplayMetadata,
     Player? player,
+    this._isLiked,
   }) : _player =
            player ??
            Player(configuration: const PlayerConfiguration(title: 'Kanade')),
@@ -47,6 +80,7 @@ class _LocalPlayerController extends PlayerController {
       _player.stream.position.listen((v) {
         // 手动切歌淡出的那一小段，进度条已经换成了新歌，旧歌的进度不再显示
         if (_holdGain) return;
+        if (_playLog?.token == _token) _playLog!.advance(v);
         position.value = v;
         _fadePos = v;
         _fadeClock.reset();
@@ -90,9 +124,20 @@ class _LocalPlayerController extends PlayerController {
     if (volume != 100) unawaited(_player.setVolume(volume));
     if (floatOutput) _floatFilter = _applyFloatFilter();
     if (eqEnabled) _queueEq();
+    if (Platform.isWindows) {
+      // 退出时窗口直接关掉，走不到 dispose
+      _exitListener = AppLifecycleListener(
+        onExitRequested: () async {
+          await _finishPlay(interrupted: true);
+          return AppExitResponse.exit;
+        },
+      );
+    }
   }
 
   final Player _player;
+  final bool Function(Song)? _isLiked;
+  AppLifecycleListener? _exitListener;
   late final Future<void> _androidDiskCache = _configureAndroidDiskCache();
   final List<StreamSubscription> _subs = [];
   final _random = Random();
@@ -256,6 +301,7 @@ class _LocalPlayerController extends PlayerController {
         _player.state.duration <= Duration.zero) {
       return;
     }
+    if (_playLog?.token == _token) _playLog!.started = true;
     if (_reportedToken == _token || !_auth.loggedIn || isLocalSong(song)) {
       return;
     }
@@ -293,9 +339,35 @@ class _LocalPlayerController extends PlayerController {
         };
 
   @override
-  Future<void> playList(List<Song> songs, int start) async {
+  Future<void> playList(
+    List<Song> songs,
+    int? start, {
+    bool picked = true,
+  }) async {
+    final token = _token;
+    final request = ++_listRequest;
+    var first = start ?? 0;
+    List<String>? round;
+    if (start == null && mode == PlayMode.shuffle && songs.length > 1) {
+      if (smartShuffle) {
+        _listPending = true;
+        round = await _newRound(songs);
+        // 排的时候又来了一次播放列表，听后来的那次
+        if (request != _listRequest) return;
+        _listPending = false;
+        // 排的时候又点了别的歌
+        if (token != _token) return;
+        first = songs.indexWhere((s) => s.mid == round!.first);
+      } else {
+        first = _random.nextInt(songs.length);
+      }
+    }
+    _listPending = false;
+    // 换了一个列表，不是嫌这首不好听
+    _finishPlay(interrupted: true);
     _radio = null;
     _history.clear();
+    _resetRound();
     _playingMid = null;
     queue = List.of(songs);
     if (queue.isEmpty) {
@@ -303,7 +375,8 @@ class _LocalPlayerController extends PlayerController {
       notifyListeners();
       return;
     }
-    await playAt(start);
+    if (round != null) _round.addAll(round);
+    await _playAt(first, picked: start != null && picked);
   }
 
   /// 开始电台播放。`first` 是已经预取到的第一批（比如首页卡片封面用的那批），
@@ -313,11 +386,12 @@ class _LocalPlayerController extends PlayerController {
     final fetch = source._fetcher();
     first ??= await fetch();
     if (first.isEmpty) throw StateError('radio returned no songs');
+    _finishPlay(interrupted: true);
     _radio = fetch;
     _radioSource = source;
     _radioPages = 1;
     queue = List.of(first);
-    await playAt(0);
+    await _playAt(0);
   }
 
   /// 往电台队列末尾补一批，跳过已经在队列里的歌。返回是否补到了新歌。
@@ -343,12 +417,122 @@ class _LocalPlayerController extends PlayerController {
     }
   }
 
-  /// 随机模式下，“下一首播放”插在当前歌后面、还没放到的有几首；[next] 先按顺序放完它们。
+  /// “下一首播放”插在当前歌后面、还没放到的有几首；[next] 先按顺序放完它们，随机模式也是。
   int _pinnedNext = 0;
 
   /// 放过的歌（mid），随机模式下 [previous] 沿着它往回退。
   final _history = <String>[];
   String? _playingMid;
+
+  /// 每次 [playList] 递增；智能随机排第一轮时又来一次，前一次就作废。
+  int _listRequest = 0;
+
+  /// 有一次 [playList] 正在排第一轮，这时放完的歌不自动切下一首，等它接手。
+  bool _listPending = false;
+
+  /// 智能随机这一轮还没放到的歌（mid），按顺序取；取空了再排一轮。
+  final _round = <String>[];
+
+  /// 正在排的下一轮。排的时候又切歌就等同一个；排好前被 [_resetRound] 作废的不用。
+  Future<List<String>>? _roundBuild;
+
+  void _resetRound() {
+    _round.clear();
+    _roundBuild = null;
+  }
+
+  /// 智能随机的下一首：按这一轮的顺序取，跳过已经不在队列里的。
+  /// 队列空了，或排的时候已经切了别的歌，返回 -1；排的时候换了模式或关了智能随机，返回 null。
+  Future<int?> _nextInRound() async {
+    final token = _token;
+    var built = false;
+    while (true) {
+      while (_round.isNotEmpty) {
+        final mid = _round.removeAt(0);
+        final i = queue.indexWhere((s) => s.mid == mid);
+        if (i >= 0 && i != index) return i;
+      }
+      if (queue.isEmpty) return -1;
+      if (built) return (index + 1) % queue.length;
+      final playing = current?.mid;
+      final build = _roundBuild ??= _newRound([
+        for (final s in queue)
+          if (s.mid != playing) s,
+      ]);
+      final order = await build;
+      // 同时切歌的另一次已经放进去了，或者排的时候被作废了
+      if (_roundBuild == build) {
+        _roundBuild = null;
+        final playing = current?.mid;
+        _round.addAll(order.where((m) => m != playing));
+        built = true;
+      }
+      // 排的时候用户点了别的歌，这次的下一首不再算数
+      if (token != _token) return -1;
+      if (mode != PlayMode.shuffle || !smartShuffle) return null;
+    }
+  }
+
+  /// 把 [songs] 按播放记录排成新的一轮。
+  Future<List<String>> _newRound(List<Song> songs) async {
+    final now = DateTime.now();
+    int daysAgo(int days) =>
+        now.subtract(Duration(days: days)).millisecondsSinceEpoch ~/ 1000;
+    var log = <PlayRecord>[];
+    var downloads = <String>{};
+    try {
+      log = await api.getPlayLog(since: daysAgo(smartShuffleLookbackDays));
+      downloads = (await api.getDownloadsSince(
+        since: daysAgo(smartShuffleNewDownloadDays),
+      )).toSet();
+    } catch (e) {
+      debugPrint('play log unavailable: $e');
+    }
+    final order = shuffleRound(
+      songs,
+      ShuffleScores(log, now: now, isLiked: _isLiked, newDownloads: downloads),
+      avoidFirst: _history.reversed.take(5).toSet(),
+      random: _random,
+    );
+    return [for (final s in order) s.mid];
+  }
+
+  _PlayLog? _playLog;
+
+  /// 把正在放的这首记进播放记录。没真正放起来的不记。
+  /// [interrupted]：退出、清空队列、换列表时停的，没听多久也不当成切掉，直接不记。
+  Future<void> _finishPlay({
+    bool completed = false,
+    bool interrupted = false,
+  }) async {
+    final log = _playLog;
+    _playLog = null;
+    if (log == null || !log.started) return;
+    if (interrupted &&
+        !completed &&
+        log.heard.inSeconds < smartShuffleEarlySkipSecs) {
+      return;
+    }
+    try {
+      await api.recordPlay(
+        record: PlayRecord(
+          at: log.at,
+          mid: log.song.mid,
+          singerMids: [
+            for (final s in log.song.singers)
+              if (s.mid.isNotEmpty) s.mid,
+          ],
+          genre: log.song.genre,
+          listenedSecs: log.heard.inSeconds,
+          completed: completed,
+          shuffle: log.shuffle,
+          picked: log.picked,
+        ),
+      );
+    } catch (e) {
+      debugPrint('play log not saved: $e');
+    }
+  }
 
   /// 把歌插到当前这首后面。连着点几首时，后点的先放。
   @override
@@ -362,13 +546,18 @@ class _LocalPlayerController extends PlayerController {
     queue = q;
     index = i;
     _pinnedNext = min(_pinnedNext + 1, queue.length - 1 - index);
+    // 也放进这一轮：手动点了别的歌、插队不算数了，它还能轮到
+    if (_round.isNotEmpty && !_round.contains(song.mid)) {
+      _round.insert(_random.nextInt(_round.length + 1), song.mid);
+    }
     _saveSession();
     notifyListeners();
     return PlayNextResult.queued;
   }
 
+  /// 界面上点的歌，算用户自己选的。
   @override
-  Future<void> playAt(int i) => _playAt(i);
+  Future<void> playAt(int i) => _playAt(i, picked: true);
 
   @override
   Future<void> removeAt(int i) async {
@@ -378,6 +567,7 @@ class _LocalPlayerController extends PlayerController {
     final (q, n) = removeFromQueue(queue, index, i);
     queue = q;
     if (q.isEmpty) {
+      _finishPlay(interrupted: true);
       ++_token;
       ++_urlToken;
       _attempt = null;
@@ -430,9 +620,12 @@ class _LocalPlayerController extends PlayerController {
     int pinnedNext = 0,
     Duration? start,
     bool record = true,
+    bool picked = false,
   }) async {
     if (i < 0 || i >= queue.length) return;
+    _finishPlay();
     final mid = queue[i].mid;
+    _round.remove(mid);
     // 放失败被跳过的歌不记
     if (record &&
         skipped == 0 &&
@@ -447,6 +640,12 @@ class _LocalPlayerController extends PlayerController {
     _pinnedNext = pinnedNext;
     final token = ++_token;
     final urlToken = ++_urlToken;
+    _playLog = _PlayLog(
+      queue[i],
+      token,
+      picked: picked,
+      shuffle: mode == PlayMode.shuffle && _radio == null,
+    );
     _attempt = null;
     _skipped = skipped;
     _restored = false;
@@ -492,7 +691,15 @@ class _LocalPlayerController extends PlayerController {
     if (queue.length <= 1 || _skipped >= queue.length - 1) return false;
     loading = false;
     notifyListeners();
-    await _playAt((index + 1) % queue.length, skipped: _skipped + 1);
+    var i = (index + 1) % queue.length;
+    // 智能随机按这一轮往下跳，不然会顺着列表一首首放
+    if (_radio == null &&
+        _pinnedNext == 0 &&
+        mode == PlayMode.shuffle &&
+        smartShuffle) {
+      i = await _nextInRound() ?? (index + 1) % queue.length;
+    }
+    await _playAt(i, skipped: _skipped + 1);
     return true;
   }
 
@@ -627,6 +834,8 @@ class _LocalPlayerController extends PlayerController {
 
   void _onCompleted() {
     if (queue.isEmpty) return;
+    final last = _playLog;
+    _finishPlay(completed: true);
     if (_sleepPending) {
       // 定时已到，等的就是这首放完：停在这首开头
       _clearSleep();
@@ -634,9 +843,19 @@ class _LocalPlayerController extends PlayerController {
       unawaited(pause());
       return;
     }
+    if (_listPending) return;
     if (mode == PlayMode.repeatOne) {
       _player.seek(Duration.zero);
       _player.play();
+      // 单曲循环每放完一遍记一次
+      if (last != null) {
+        _playLog = _PlayLog(
+          last.song,
+          _token,
+          picked: last.picked,
+          shuffle: false,
+        )..started = true;
+      }
     } else {
       next();
     }
@@ -648,21 +867,24 @@ class _LocalPlayerController extends PlayerController {
     // 电台按顺序往下播，到头时现取一批，取不到才回到开头
     if (_radio != null) {
       if (index + 1 >= queue.length) await _extendRadio();
-      await playAt((index + 1) % queue.length);
+      await _playAt((index + 1) % queue.length);
       return;
     }
-    if (mode == PlayMode.shuffle &&
-        _pinnedNext > 0 &&
-        index + 1 < queue.length) {
-      await _playAt(index + 1, pinnedNext: _pinnedNext - 1);
+    if (_pinnedNext > 0 && index + 1 < queue.length) {
+      await _playAt(index + 1, pinnedNext: _pinnedNext - 1, picked: true);
+    } else if (mode == PlayMode.shuffle && queue.length > 1 && smartShuffle) {
+      final i = await _nextInRound();
+      // 排的时候换了模式或关了智能随机，按现在的设置重新选
+      if (i == null) return next();
+      await _playAt(i);
     } else if (mode == PlayMode.shuffle && queue.length > 1) {
       var n = index;
       while (n == index) {
         n = _random.nextInt(queue.length);
       }
-      await playAt(n);
+      await _playAt(n);
     } else {
-      await playAt((index + 1) % queue.length);
+      await _playAt((index + 1) % queue.length);
     }
   }
 
@@ -680,7 +902,7 @@ class _LocalPlayerController extends PlayerController {
         if (i >= 0 && i != index) return _playAt(i, record: false);
       }
     }
-    await playAt((index - 1 + queue.length) % queue.length);
+    await _playAt((index - 1 + queue.length) % queue.length);
   }
 
   @override
@@ -689,6 +911,15 @@ class _LocalPlayerController extends PlayerController {
   @override
   Future<void> play() async {
     if (_restored) return _playAt(index, start: _restoredStart);
+    // 定时停在一首的开头后又接着放，这一遍另记
+    if (_playLog == null && current != null) {
+      _playLog = _PlayLog(
+        current!,
+        _token,
+        picked: false,
+        shuffle: mode == PlayMode.shuffle && _radio == null,
+      );
+    }
     if (!_player.state.playing) {
       // 从静音开始放，再慢慢升回原来的音量
       _pauseRamp++;
@@ -756,8 +987,17 @@ class _LocalPlayerController extends PlayerController {
   @override
   void setMode(PlayMode m) {
     mode = m;
+    _resetRound();
     api.setPref(key: PlayerController._modeKey, value: m.name);
     _saveSession();
+    notifyListeners();
+  }
+
+  @override
+  void setSmartShuffle(bool v) {
+    smartShuffle = v;
+    _resetRound();
+    api.setPref(key: PlayerController._smartShuffleKey, value: '$v');
     notifyListeners();
   }
 
@@ -1035,6 +1275,9 @@ class _LocalPlayerController extends PlayerController {
 
   @override
   void dispose() {
+    _exitListener?.dispose();
+    // 退出时正在放的这首也要记上
+    _finishPlay(interrupted: true);
     ++_token;
     _stopFadeTick();
     _sleepTimer?.cancel();

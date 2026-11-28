@@ -18,6 +18,7 @@ Map<String, Object?> songToJson(Song s) => {
   'hasFlac': s.hasFlac,
   'mvVid': s.mvVid,
   'gainDb': s.gainDb,
+  'genre': s.genre,
 };
 
 Song songFromJson(Map<String, dynamic> m) => Song(
@@ -38,4 +39,5 @@ Song songFromJson(Map<String, dynamic> m) => Song(
   hasFlac: m['hasFlac'] as bool,
   mvVid: m['mvVid'] as String? ?? '',
   gainDb: (m['gainDb'] as num? ?? 0).toDouble(),
+  genre: m['genre'] as int? ?? 0,
 );

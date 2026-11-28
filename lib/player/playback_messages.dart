@@ -29,6 +29,7 @@ enum PlaybackOp {
   sleepAfterSong,
   floatOutput,
   normalizeVolume,
+  smartShuffle,
   eqEnabled,
   eqBands,
   volume,
@@ -68,6 +69,7 @@ PlaybackMessage encodePlayerState(
   'sleepAfterSong': player.sleepAfterSong,
   'floatOutput': player.floatOutput,
   'normalizeVolume': player.normalizeVolume,
+  'smartShuffle': player.smartShuffle,
   'eqEnabled': player.eqEnabled,
   'eqBands': player.eqBands,
   'error': encodePlayerError(player.error),
@@ -100,6 +102,7 @@ void decodePlayerState(PlayerController player, PlaybackMessage message) {
   player.sleepAfterSong = message['sleepAfterSong'] as bool;
   player.floatOutput = message['floatOutput'] as bool;
   player.normalizeVolume = message['normalizeVolume'] as bool;
+  player.smartShuffle = message['smartShuffle'] as bool;
   player.eqEnabled = message['eqEnabled'] as bool;
   final eqBands = decodeEqBands(message['eqBands']);
   // 没变就留着原来的 List，界面按引用 select 就不会每条消息都重建

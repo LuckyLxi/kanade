@@ -136,6 +136,7 @@ pub(super) fn local_song(entry: &Entry, info: &Info) -> Song {
         has_flac: false,
         mv_vid: String::new(),
         gain_db: 0.0,
+        genre: 0,
     }
 }
 
@@ -169,6 +170,7 @@ pub(super) fn local_record(mid: Option<&str>, entry: &Entry, info: &Info, lrc: O
         error: None,
         created,
         cover,
+        downloaded_at: None,
     };
     (song.mid, rec)
 }
@@ -267,6 +269,7 @@ pub async fn restore() -> Result<u32> {
                             error: None,
                             created,
                             cover: None,
+                            downloaded_at: None,
                         },
                     ),
                     None => local_record(None, &entry, &info, lrc, created),

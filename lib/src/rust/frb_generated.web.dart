@@ -76,6 +76,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DownloadItem dco_decode_box_autoadd_download_item(dynamic raw);
 
   @protected
+  PlayRecord dco_decode_box_autoadd_play_record(dynamic raw);
+
+  @protected
   PlaylistBrief dco_decode_box_autoadd_playlist_brief(dynamic raw);
 
   @protected
@@ -201,6 +204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MyPlaylist> dco_decode_list_my_playlist(dynamic raw);
 
   @protected
+  List<PlayRecord> dco_decode_list_play_record(dynamic raw);
+
+  @protected
   List<PlaylistBrief> dco_decode_list_playlist_brief(dynamic raw);
 
   @protected
@@ -311,6 +317,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UserInfo? dco_decode_opt_box_autoadd_user_info(dynamic raw);
+
+  @protected
+  PlayRecord dco_decode_play_record(dynamic raw);
 
   @protected
   PlaylistBrief dco_decode_playlist_brief(dynamic raw);
@@ -506,6 +515,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlayRecord sse_decode_box_autoadd_play_record(SseDeserializer deserializer);
+
+  @protected
   PlaylistBrief sse_decode_box_autoadd_playlist_brief(
     SseDeserializer deserializer,
   );
@@ -633,6 +645,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MyPlaylist> sse_decode_list_my_playlist(SseDeserializer deserializer);
+
+  @protected
+  List<PlayRecord> sse_decode_list_play_record(SseDeserializer deserializer);
 
   @protected
   List<PlaylistBrief> sse_decode_list_playlist_brief(
@@ -767,6 +782,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UserInfo? sse_decode_opt_box_autoadd_user_info(SseDeserializer deserializer);
+
+  @protected
+  PlayRecord sse_decode_play_record(SseDeserializer deserializer);
 
   @protected
   PlaylistBrief sse_decode_playlist_brief(SseDeserializer deserializer);
@@ -981,6 +999,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_play_record(
+    PlayRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_playlist_brief(
     PlaylistBrief self,
     SseSerializer serializer,
@@ -1142,6 +1166,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_my_playlist(
     List<MyPlaylist> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_play_record(
+    List<PlayRecord> self,
     SseSerializer serializer,
   );
 
@@ -1321,6 +1351,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     UserInfo? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_play_record(PlayRecord self, SseSerializer serializer);
 
   @protected
   void sse_encode_playlist_brief(PlaylistBrief self, SseSerializer serializer);

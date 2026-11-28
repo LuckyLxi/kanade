@@ -1377,6 +1377,18 @@ abstract class AppLocalizations {
   /// **'按 QQ 音乐给的响度把每首歌调到差不多响'**
   String get normalizeVolumeHint;
 
+  /// No description provided for @smartShuffle.
+  ///
+  /// In zh, this message translates to:
+  /// **'智能随机'**
+  String get smartShuffle;
+
+  /// No description provided for @smartShuffleHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'随机播放时多放常听完的歌，少放常切掉的和最近听多了的，同一歌手的歌隔开放'**
+  String get smartShuffleHint;
+
   /// No description provided for @floatOutput.
   ///
   /// In zh, this message translates to:

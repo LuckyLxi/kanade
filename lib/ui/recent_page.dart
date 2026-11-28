@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -165,8 +163,11 @@ class _RecentPageState extends State<RecentPage> {
                   ),
                   onPressed: shown.isEmpty
                       ? null
-                      : () =>
-                            context.read<PlayerController>().playList(shown, 0),
+                      : () => context.read<PlayerController>().playList(
+                          shown,
+                          0,
+                          picked: false,
+                        ),
                   icon: const Icon(Icons.play_arrow_rounded, size: 26),
                 ),
               ),
@@ -201,7 +202,7 @@ class _RecentPageState extends State<RecentPage> {
                       : () {
                           final p = context.read<PlayerController>();
                           p.setMode(PlayMode.shuffle);
-                          p.playList(shown, Random().nextInt(shown.length));
+                          p.playList(shown, null);
                         },
                   icon: const Icon(Icons.shuffle_rounded),
                 ),

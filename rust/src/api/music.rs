@@ -603,6 +603,20 @@ pub fn clear_cache() -> Result<(), ApiError> {
     client::core().store.cache_clear().map_err(api_error)
 }
 
+pub fn record_play(record: PlayRecord) -> Result<(), ApiError> {
+    client::core().store.play_log_add(&record).map_err(api_error)
+}
+
+/// `since` 之后的播放记录（Unix 秒），按时间先后。
+pub fn get_play_log(since: i64) -> Result<Vec<PlayRecord>, ApiError> {
+    client::core().store.play_log_since(since).map_err(api_error)
+}
+
+/// `since`（Unix 秒）之后自己下载的歌（mid），重装后找回来的不算。
+pub fn get_downloads_since(since: i64) -> Vec<String> {
+    download::added_since(since * 1000)
+}
+
 /// 读取界面偏好（如语言），存放在 kv 表的 `pref:` 前缀下。
 #[flutter_rust_bridge::frb(sync)]
 pub fn get_pref(key: String) -> Option<String> {

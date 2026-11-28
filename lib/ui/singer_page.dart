@@ -233,7 +233,11 @@ class _SingerBodyState extends State<_SingerBody>
           ),
           onPressed: d.songs.isEmpty
               ? null
-              : () => context.read<PlayerController>().playList(d.songs, 0),
+              : () => context.read<PlayerController>().playList(
+                  d.songs,
+                  0,
+                  picked: false,
+                ),
           icon: const Icon(Icons.play_arrow_rounded),
           label: Text(l.playAll(d.songs.length)),
         );

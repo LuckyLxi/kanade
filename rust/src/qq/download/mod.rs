@@ -73,6 +73,9 @@ struct Record {
     /// 本地歌从标签里取出来的封面，存在数据目录里。
     #[serde(default)]
     cover: Option<String>,
+    /// 在这台设备上下载（或换音质重下）的时间，毫秒；重装后找回来的、导入的本地歌和旧记录都没有。
+    #[serde(default)]
+    downloaded_at: Option<i64>,
 }
 
 impl Record {
@@ -125,6 +128,7 @@ fn song_json(s: &Song) -> Value {
         "mv": { "vid": s.mv_vid },
         // gain_db 已经按峰值限制过；没有峰值的调大会被读回时截掉，所以配一个刚好不截的峰值
         "volume": { "gain": s.gain_db, "peak": 10f64.powf(-s.gain_db.max(0.0) / 20.0) },
+        "genre": s.genre,
     })
 }
 
@@ -290,6 +294,15 @@ fn records() -> Vec<(String, Record)> {
         .collect()
 }
 
+/// `since_ms` 之后自己下载的歌（mid），重装后找回来的不算。
+pub fn added_since(since_ms: i64) -> Vec<String> {
+    records()
+        .into_iter()
+        .filter(|(_, r)| r.downloaded_at.is_some_and(|t| t >= since_ms))
+        .map(|(mid, _)| mid)
+        .collect()
+}
+
 pub fn list() -> Vec<DownloadItem> {
     records().iter().filter_map(|(_, r)| r.item()).collect()
 }
@@ -442,6 +455,7 @@ impl Downloader {
                         rec.total = 0;
                         rec.quality = None;
                         let _ = std::fs::remove_file(self.part(&song.mid));
+                        rec.downloaded_at = Some(now + i as i64);
                     }
                     rec.want = key.clone();
                     rec.state = State::Queued;
@@ -460,6 +474,7 @@ impl Downloader {
                     cover: None,
                     error: None,
                     created: now + i as i64,
+                    downloaded_at: Some(now + i as i64),
                 },
             };
             save(&song.mid, &rec);
@@ -898,6 +913,7 @@ mod tests {
             has_flac: false,
             mv_vid: "v".into(),
             gain_db: -3.5,
+            genre: 36,
         }
     }
 
@@ -913,6 +929,7 @@ mod tests {
         assert!(back.vip && back.has_hq && !back.has_flac);
         assert_eq!(back.mv_vid, "v");
         assert_eq!(back.gain_db, -3.5);
+        assert_eq!(back.genre, 36);
         let louder = Song { gain_db: 2.5, ..song() };
         assert!((parse::song(&song_json(&louder)).unwrap().gain_db - 2.5).abs() < 1e-9);
     }

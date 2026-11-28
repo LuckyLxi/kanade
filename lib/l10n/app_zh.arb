@@ -443,6 +443,8 @@
   "songFadeHint": "切歌、暂停和继续播放时音量渐变",
   "normalizeVolume": "音量均衡",
   "normalizeVolumeHint": "按 QQ 音乐给的响度把每首歌调到差不多响",
+  "smartShuffle": "智能随机",
+  "smartShuffleHint": "随机播放时多放常听完的歌，少放常切掉的和最近听多了的，同一歌手的歌隔开放",
   "floatOutput": "32 位浮点输出",
   "floatOutputHint": "以 32 位浮点格式交给系统，多数歌听不出差别",
   "equalizer": "均衡器",

@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 class AlbumBrief {
   final String mid;
@@ -729,6 +729,61 @@ class MyPlaylist {
           name == other.name &&
           coverUrl == other.coverUrl &&
           songCount == other.songCount;
+}
+
+/// 一次播放的记录，智能随机按它给歌、歌手和流派打分。
+class PlayRecord {
+  /// 开始放的时间，Unix 秒。
+  final PlatformInt64 at;
+  final String mid;
+  final List<String> singerMids;
+  final int genre;
+  final int listenedSecs;
+
+  /// 放到了结尾，而不是中途换了歌。
+  final bool completed;
+
+  /// 放的时候是随机模式。
+  final bool shuffle;
+
+  /// 用户自己点的，或是加进“下一首播放”的。
+  final bool picked;
+
+  const PlayRecord({
+    required this.at,
+    required this.mid,
+    required this.singerMids,
+    required this.genre,
+    required this.listenedSecs,
+    required this.completed,
+    required this.shuffle,
+    required this.picked,
+  });
+
+  @override
+  int get hashCode =>
+      at.hashCode ^
+      mid.hashCode ^
+      singerMids.hashCode ^
+      genre.hashCode ^
+      listenedSecs.hashCode ^
+      completed.hashCode ^
+      shuffle.hashCode ^
+      picked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlayRecord &&
+          runtimeType == other.runtimeType &&
+          at == other.at &&
+          mid == other.mid &&
+          singerMids == other.singerMids &&
+          genre == other.genre &&
+          listenedSecs == other.listenedSecs &&
+          completed == other.completed &&
+          shuffle == other.shuffle &&
+          picked == other.picked;
 }
 
 class PlaylistBrief {
@@ -1452,6 +1507,9 @@ class Song {
   /// 音量均衡要调的分贝数，QQ 给的修正值按峰值限制过、调大不会爆音；0 是不调。
   final double gainDb;
 
+  /// QQ 音乐的流派编号，0 是没分类（本地歌和旧数据也是 0）。
+  final int genre;
+
   const Song({
     required this.id,
     required this.mid,
@@ -1467,6 +1525,7 @@ class Song {
     required this.hasFlac,
     required this.mvVid,
     this.gainDb = 0.0,
+    this.genre = 0,
   });
 
   @override
@@ -1484,7 +1543,8 @@ class Song {
       hasHq.hashCode ^
       hasFlac.hashCode ^
       mvVid.hashCode ^
-      gainDb.hashCode;
+      gainDb.hashCode ^
+      genre.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1504,7 +1564,8 @@ class Song {
           hasHq == other.hasHq &&
           hasFlac == other.hasFlac &&
           mvVid == other.mvVid &&
-          gainDb == other.gainDb;
+          gainDb == other.gainDb &&
+          genre == other.genre;
 }
 
 /// 播放页右滑的歌曲信息页。哪一栏没有内容就是空的。

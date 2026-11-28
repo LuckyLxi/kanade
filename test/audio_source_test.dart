@@ -31,19 +31,29 @@ class _FakeApi implements RustLibApi {
   }
 
   @override
-  CachedAudio? crateApiMusicGetDownloadedAudio({required String mid}) => downloads[mid];
+  CachedAudio? crateApiMusicGetDownloadedAudio({required String mid}) =>
+      downloads[mid];
 
   @override
-  String? crateApiMusicGetCachedAudio({required String mid, required Quality quality}) => cache[(mid, quality)];
+  String? crateApiMusicGetCachedAudio({
+    required String mid,
+    required Quality quality,
+  }) => cache[(mid, quality)];
 
   @override
   CachedAudio? crateApiMusicGetAnyCachedAudio({required String mid}) {
     final hit = cache.entries.where((e) => e.key.$1 == mid).firstOrNull;
-    return hit == null ? null : CachedAudio(path: hit.value, quality: hit.key.$2);
+    return hit == null
+        ? null
+        : CachedAudio(path: hit.value, quality: hit.key.$2);
   }
 
   @override
-  Future<SongUrl> crateApiMusicGetSongUrl({required String mid, required String mediaMid, required Quality quality}) async {
+  Future<SongUrl> crateApiMusicGetSongUrl({
+    required String mid,
+    required String mediaMid,
+    required Quality quality,
+  }) async {
     urlRequests.add(quality);
     final error = urlError;
     if (error != null) throw error;
@@ -72,13 +82,17 @@ class _FakeApi implements RustLibApi {
   }
 
   @override
-  void crateApiMusicRemoveCachedAudio({required String mid, required Quality quality}) {
+  void crateApiMusicRemoveCachedAudio({
+    required String mid,
+    required Quality quality,
+  }) {
     removed.add((mid, quality));
     cache.remove((mid, quality));
   }
 
   @override
-  Quality? crateApiMusicLowerQuality({required Quality quality}) => switch (quality) {
+  Quality? crateApiMusicLowerQuality({required Quality quality}) =>
+      switch (quality) {
         Quality.lossless => Quality.high,
         Quality.high => Quality.standard,
         _ => null,
@@ -114,14 +128,28 @@ void main() {
 
   test('选中的音质有缓存：直接用，不在线取', () async {
     fake.cache[('m1', Quality.lossless)] = 'C:/cache/a.flac';
-    final src = (await AudioSource.resolve(_song, Quality.lossless, stale: _fresh))!;
-    expect((src.url, src.quality, src.cached), ('C:/cache/a.flac', Quality.lossless, true));
+    final src = (await AudioSource.resolve(
+      _song,
+      Quality.lossless,
+      stale: _fresh,
+    ))!;
+    expect(
+      (src.url, src.quality, src.cached),
+      ('C:/cache/a.flac', Quality.lossless, true),
+    );
     expect(fake.urlRequests, isEmpty);
   });
 
   test('没缓存：在线取，经本机中转', () async {
-    final src = (await AudioSource.resolve(_song, Quality.high, stale: _fresh))!;
-    expect((src.url, src.quality, src.cached), ('http://127.0.0.1:1/m1/high', Quality.high, false));
+    final src = (await AudioSource.resolve(
+      _song,
+      Quality.high,
+      stale: _fresh,
+    ))!;
+    expect(
+      (src.url, src.quality, src.cached),
+      ('http://127.0.0.1:1/m1/high', Quality.high, false),
+    );
     expect(fake.urlRequests, [Quality.high]);
   });
 
@@ -142,8 +170,15 @@ void main() {
   test('在线降级拿到的那档之前缓存过：用缓存', () async {
     fake.served[Quality.lossless] = Quality.high;
     fake.cache[('m1', Quality.high)] = 'C:/cache/a.m4a';
-    final src = (await AudioSource.resolve(_song, Quality.lossless, stale: _fresh))!;
-    expect((src.url, src.quality, src.cached), ('C:/cache/a.m4a', Quality.high, true));
+    final src = (await AudioSource.resolve(
+      _song,
+      Quality.lossless,
+      stale: _fresh,
+    ))!;
+    expect(
+      (src.url, src.quality, src.cached),
+      ('C:/cache/a.m4a', Quality.high, true),
+    );
   });
 
   test('整曲解码档位等待 Rust 准备好，普通音源直接打开', () async {
@@ -172,52 +207,105 @@ void main() {
     final error = Exception('offline');
     fake.urlError = error;
     fake.cache[('m1', Quality.standard)] = 'C:/cache/a.mp3';
-    final src = (await AudioSource.resolve(_song, Quality.lossless, stale: _fresh))!;
-    expect((src.url, src.quality, src.cached), ('C:/cache/a.mp3', Quality.standard, true));
+    final src = (await AudioSource.resolve(
+      _song,
+      Quality.lossless,
+      stale: _fresh,
+    ))!;
+    expect(
+      (src.url, src.quality, src.cached),
+      ('C:/cache/a.mp3', Quality.standard, true),
+    );
 
     fake.cache.clear();
-    await expectLater(AudioSource.resolve(_song, Quality.lossless, stale: _fresh), throwsA(same(error)));
+    await expectLater(
+      AudioSource.resolve(_song, Quality.lossless, stale: _fresh),
+      throwsA(same(error)),
+    );
   });
 
   test('取链接期间切了歌：返回 null', () async {
-    expect(await AudioSource.resolve(_song, Quality.high, stale: () => true), isNull);
+    expect(
+      await AudioSource.resolve(_song, Quality.high, stale: () => true),
+      isNull,
+    );
     fake.urlError = Exception('offline');
     fake.cache[('m1', Quality.standard)] = 'C:/cache/a.mp3';
-    expect(await AudioSource.resolve(_song, Quality.high, stale: () => true), isNull);
+    expect(
+      await AudioSource.resolve(_song, Quality.high, stale: () => true),
+      isNull,
+    );
   });
 
   test('下载过：不管选哪档都先用下载的文件，播不了就不再用它', () async {
-    fake.downloads['m1'] = const CachedAudio(path: 'D:/Music/a.flac', quality: Quality.lossless);
+    fake.downloads['m1'] = const CachedAudio(
+      path: 'D:/Music/a.flac',
+      quality: Quality.lossless,
+    );
     fake.cache[('m1', Quality.high)] = 'C:/cache/a.m4a';
-    final src = (await AudioSource.resolve(_song, Quality.high, stale: _fresh))!;
-    expect((src.url, src.quality, src.cached), ('D:/Music/a.flac', Quality.lossless, true));
+    final src = (await AudioSource.resolve(
+      _song,
+      Quality.high,
+      stale: _fresh,
+    ))!;
+    expect(
+      (src.url, src.quality, src.cached),
+      ('D:/Music/a.flac', Quality.lossless, true),
+    );
     expect(src.fallback(), Quality.lossless);
     expect(fake.removed, isEmpty);
-    final next = (await AudioSource.resolve(_song, Quality.high, stale: _fresh))!;
+    final next = (await AudioSource.resolve(
+      _song,
+      Quality.high,
+      stale: _fresh,
+    ))!;
     expect(next.url, 'C:/cache/a.m4a');
   });
 
   test('缓存播不了：删掉缓存，同一档重新在线取', () async {
     fake.cache[('m1', Quality.high)] = 'C:/cache/a.m4a';
-    final src = (await AudioSource.resolve(_song, Quality.high, stale: _fresh))!;
+    final src = (await AudioSource.resolve(
+      _song,
+      Quality.high,
+      stale: _fresh,
+    ))!;
     expect(src.fallback(), Quality.high);
     expect(fake.removed, [('m1', Quality.high)]);
   });
 
   test('在线的播不了：降一档，降到底返回 null，不删缓存', () async {
-    final high = (await AudioSource.resolve(_song, Quality.high, stale: _fresh))!;
+    final high = (await AudioSource.resolve(
+      _song,
+      Quality.high,
+      stale: _fresh,
+    ))!;
     expect(high.fallback(), Quality.standard);
-    final standard = (await AudioSource.resolve(_song, Quality.standard, stale: _fresh))!;
+    final standard = (await AudioSource.resolve(
+      _song,
+      Quality.standard,
+      stale: _fresh,
+    ))!;
     expect(standard.fallback(), isNull);
     expect(fake.removed, isEmpty);
   });
 
   test('在线地址带 Referer，缓存文件不带', () async {
-    final online = (await AudioSource.resolve(_song, Quality.high, stale: _fresh))!;
+    final online = (await AudioSource.resolve(
+      _song,
+      Quality.high,
+      stale: _fresh,
+    ))!;
     expect(online.media().httpHeaders, {'Referer': 'https://y.qq.com/'});
     fake.cache[('m1', Quality.high)] = 'C:/cache/a.m4a';
-    final local = (await AudioSource.resolve(_song, Quality.high, stale: _fresh))!;
+    final local = (await AudioSource.resolve(
+      _song,
+      Quality.high,
+      stale: _fresh,
+    ))!;
     expect(local.media(start: const Duration(seconds: 5)).httpHeaders, isNull);
-    expect(local.media(start: const Duration(seconds: 5)).start, const Duration(seconds: 5));
+    expect(
+      local.media(start: const Duration(seconds: 5)).start,
+      const Duration(seconds: 5),
+    );
   });
 }
