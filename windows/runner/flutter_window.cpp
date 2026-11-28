@@ -84,7 +84,11 @@ bool FlutterWindow::OnCreate() {
       CreateSoftwareRenderingChannel(flutter_controller_->engine()->messenger());
   desktop_ = std::make_unique<DesktopIntegration>(
       GetHandle(), flutter_controller_->engine()->messenger(),
-      taskbar_thumbnail_.get());
+      taskbar_thumbnail_.get(), [this](std::function<void()> callback) {
+        flutter_controller_->engine()->SetNextFrameCallback(
+            std::move(callback));
+        flutter_controller_->ForceRedraw();
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   // The window is shown from Dart (window_manager) once the native title bar

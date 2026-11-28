@@ -71,6 +71,10 @@ void DrawMenuText(HDC dc, HFONT font, COLORREF color, const std::wstring& text,
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kTrayId = 1;
 
+constexpr UINT_PTR kRevealTimer = 1;
+// Reveals the window anyway if Flutter hasn't drawn by then.
+constexpr UINT kRevealWaitMs = 200;
+
 constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 // Where Task Manager and Settings > Startup apps record turning an entry off.
@@ -321,11 +325,14 @@ bool ActivateRunningInstance() {
   return true;
 }
 
-DesktopIntegration::DesktopIntegration(HWND window,
-                                       flutter::BinaryMessenger* messenger,
-                                       const TaskbarThumbnail* thumbnail)
+DesktopIntegration::DesktopIntegration(
+    HWND window,
+    flutter::BinaryMessenger* messenger,
+    const TaskbarThumbnail* thumbnail,
+    std::function<void(std::function<void()>)> on_next_frame)
     : window_(window),
       thumbnail_(thumbnail),
+      on_next_frame_(std::move(on_next_frame)),
       taskbar_created_message_(RegisterWindowMessage(L"TaskbarCreated")),
       activate_message_(ActivateMessage()) {
   AllowDarkMenus();
@@ -430,6 +437,12 @@ std::optional<LRESULT> DesktopIntegration::HandleMessage(UINT message,
           ShowTrayMenu();
           break;
       }
+      return 0;
+    case WM_TIMER:
+      if (wparam != kRevealTimer) {
+        break;
+      }
+      Reveal();
       return 0;
     case WM_COMMAND:
       if (HIWORD(wparam) != 0 || lparam != 0) {
@@ -784,12 +797,42 @@ void DesktopIntegration::DrawMenuItem(const DRAWITEMSTRUCT& draw) const {
 
 void DesktopIntegration::ShowWindow() {
   if (!IsWindowVisible(window_)) {
-    ::ShowWindow(window_, SW_SHOW);
+    if (IsIconic(window_)) {
+      ::ShowWindow(window_, SW_SHOW);
+    } else {
+      ShowWhenDrawn();
+    }
   }
   if (IsIconic(window_)) {
     ::ShowWindow(window_, SW_RESTORE);
   }
   SetForegroundWindow(window_);
+}
+
+// After SW_HIDE the window comes back white until Flutter draws again, so it's
+// shown cloaked and uncloaked once Flutter has presented a frame. Toggling
+// WS_EX_LAYERED instead recreates the surface, which stays white until the
+// next frame.
+void DesktopIntegration::ShowWhenDrawn() {
+  const BOOL cloak = TRUE;
+  DwmSetWindowAttribute(window_, DWMWA_CLOAK, &cloak, sizeof(cloak));
+  ::ShowWindow(window_, SW_SHOW);
+  revealing_ = true;
+  SetTimer(window_, kRevealTimer, kRevealWaitMs, nullptr);
+  // Only the HWND is captured: the callback may run after this object is gone.
+  const HWND window = window_;
+  on_next_frame_([window] {
+    SetTimer(window, kRevealTimer, USER_TIMER_MINIMUM, nullptr);
+  });
+}
+
+void DesktopIntegration::Reveal() {
+  KillTimer(window_, kRevealTimer);
+  if (revealing_) {
+    revealing_ = false;
+    const BOOL cloak = FALSE;
+    DwmSetWindowAttribute(window_, DWMWA_CLOAK, &cloak, sizeof(cloak));
+  }
 }
 
 void DesktopIntegration::Quit() {

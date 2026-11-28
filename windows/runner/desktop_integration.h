@@ -6,6 +6,7 @@
 #include <flutter/method_channel.h>
 #include <windows.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -27,9 +28,11 @@ bool ActivateRunningInstance();
 // Dart over the kanade/desktop channel.
 class DesktopIntegration {
  public:
-  // The tray menu header reuses |thumbnail|'s cover.
+  // The tray menu header reuses |thumbnail|'s cover. |on_next_frame| runs a
+  // callback on the platform thread once Flutter presents its next frame.
   DesktopIntegration(HWND window, flutter::BinaryMessenger* messenger,
-                     const TaskbarThumbnail* thumbnail);
+                     const TaskbarThumbnail* thumbnail,
+                     std::function<void(std::function<void()>)> on_next_frame);
   ~DesktopIntegration();
 
   // Returns a result for handled messages, nullopt to pass them on.
@@ -56,6 +59,8 @@ class DesktopIntegration {
   void RemoveTrayIcon();
   void ShowTrayMenu();
   void ShowWindow();
+  void ShowWhenDrawn();
+  void Reveal();
   // Close goes through WM_CLOSE again, this time without asking Dart.
   void Quit();
   flutter::EncodableList SetHotkeys(const flutter::EncodableList& hotkeys);
@@ -64,6 +69,7 @@ class DesktopIntegration {
 
   HWND window_;
   const TaskbarThumbnail* thumbnail_;
+  std::function<void(std::function<void()>)> on_next_frame_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
   UINT taskbar_created_message_;
   UINT activate_message_;
@@ -95,6 +101,8 @@ class DesktopIntegration {
   // Set once Dart handles close; until then WM_CLOSE closes as usual.
   bool intercept_close_ = false;
   bool quitting_ = false;
+
+  bool revealing_ = false;
 
   // Registered hotkey id - 1 -> action name.
   std::vector<std::string> hotkeys_;
