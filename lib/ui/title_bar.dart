@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../desktop/desktop_settings.dart';
 import '../l10n/app_localizations.dart';
 
 /// 桌面端去掉了系统标题栏（见 main.dart），由这里自己画。
@@ -12,9 +14,9 @@ bool get hasCustomTitleBar => Platform.isWindows || Platform.isLinux;
 
 const titleBarHeight = 32.0;
 
-/// 隐藏系统标题栏后再显示窗口（runner 里不再自动 Show，避免启动时闪一下）。
-/// main 和集成测试都要调用，否则窗口一直不出来。[show] 为 false 时先不显示，之后由托盘叫出来。
-Future<void> setupWindow({bool show = true}) async {
+/// 隐藏系统标题栏（runner 里不再自动 Show，避免启动时闪一下）。
+/// main 和集成测试都要调用，之后由 [showWindowAfterFirstFrame] 或托盘把窗口叫出来。
+Future<void> setupWindow() async {
   if (!hasCustomTitleBar) return;
   await windowManager.ensureInitialized();
   await windowManager.waitUntilReadyToShow(
@@ -22,12 +24,17 @@ Future<void> setupWindow({bool show = true}) async {
       titleBarStyle: TitleBarStyle.hidden,
       minimumSize: Size(400, 560),
     ),
-    () async {
-      if (!show) return;
-      await windowManager.show();
-      await windowManager.focus();
-    },
   );
+}
+
+/// 在 runApp 之前调用，等首帧建好再显示窗口。
+/// 初始化 Rust 和着色器要一会儿，提前显示的话这段时间窗口是白的。
+void showWindowAfterFirstFrame() {
+  if (!hasCustomTitleBar) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    await windowManager.show();
+    await windowManager.focus();
+  });
 }
 
 /// 大于 0 时标题栏进入沉浸模式：按钮平时隐藏，鼠标移到窗口顶部才浮现。
@@ -76,9 +83,23 @@ class WindowFrame extends StatelessWidget {
 
   final Widget child;
 
+  static Color? _background;
+
+  /// 窗口打开动画时 Flutter 还没画上内容，露出的是窗口底色，要和页面背景一致才不闪白。
+  static void _syncBackground(BuildContext context) {
+    if (!Platform.isWindows) return;
+    final color = Theme.of(context).scaffoldBackgroundColor;
+    if (color == _background) return;
+    _background = color;
+    unawaited(
+      DesktopSettings.channel.invokeMethod('setBackground', color.toARGB32()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!hasCustomTitleBar) return child;
+    _syncBackground(context);
     final mq = MediaQuery.of(context);
     return Stack(
       children: [

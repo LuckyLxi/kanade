@@ -34,7 +34,7 @@ foreach ($mode in @('Normal', 'Maximized', 'Minimized', 'CaptionClose')) {
         } while ([DateTime]::UtcNow -lt $deadline)
         if ($window -eq [IntPtr]::Zero) { throw "$mode : window did not open" }
 
-        # setupWindow shows the window before app providers attach SMTC.
+        # The window shows right after the first frame; give SMTC time to attach.
         Start-Sleep -Seconds 3
         if ($mode -eq 'Maximized') { [void][KanadeCloseTest]::ShowWindow($window, 3) }
         if ($mode -eq 'Minimized') { [void][KanadeCloseTest]::ShowWindow($window, 6) }

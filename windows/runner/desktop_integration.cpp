@@ -374,6 +374,9 @@ DesktopIntegration::~DesktopIntegration() {
     DestroyIcon(tray_icon_);
   }
   DeleteObject(menu_brush_);
+  if (background_brush_) {
+    DeleteObject(background_brush_);
+  }
   if (icon_font_loaded_) {
     RemoveFontResourceEx(icon_font_path_.c_str(), FR_PRIVATE, nullptr);
   }
@@ -397,6 +400,15 @@ std::optional<LRESULT> DesktopIntegration::HandleMessage(UINT message,
   }
 
   switch (message) {
+    case WM_ERASEBKGND: {
+      if (!background_brush_) {
+        break;
+      }
+      RECT client;
+      GetClientRect(window_, &client);
+      FillRect(reinterpret_cast<HDC>(wparam), &client, background_brush_);
+      return 1;
+    }
     case WM_CLOSE:
       if (intercept_close_ && !quitting_) {
         channel_->InvokeMethod("closeRequested", nullptr);
@@ -513,6 +525,14 @@ void DesktopIntegration::HandleMethodCall(
     result->Success();
   } else if (method == "show") {
     ShowWindow();
+    result->Success();
+  } else if (method == "setBackground") {
+    const auto argb = static_cast<uint32_t>(args->LongValue());
+    if (background_brush_) {
+      DeleteObject(background_brush_);
+    }
+    background_brush_ = CreateSolidBrush(
+        RGB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF));
     result->Success();
   } else if (method == "quit") {
     Quit();

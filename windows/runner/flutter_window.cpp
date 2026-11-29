@@ -91,14 +91,10 @@ bool FlutterWindow::OnCreate() {
       });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  // The window is shown from Dart (window_manager) once the native title bar
-  // has been hidden, so it doesn't flash on startup.
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {});
-
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
-  flutter_controller_->ForceRedraw();
+  // Dart shows the window once the first frame is built. No next-frame
+  // callback here: one still pending while hidden plus the tray's own
+  // (DesktopIntegration::ShowWhenDrawn) makes the engine run an empty callback
+  // and abort.
 
   return true;
 }

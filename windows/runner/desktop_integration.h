@@ -88,6 +88,8 @@ class DesktopIntegration {
   std::wstring icon_font_path_;
   bool icon_font_loaded_ = false;
   HBRUSH menu_brush_ = nullptr;
+  // App background, shown while the window opens before Flutter has drawn.
+  HBRUSH background_brush_ = nullptr;
 
   // Only valid while the tray menu is open.
   std::vector<MenuItem> menu_items_;

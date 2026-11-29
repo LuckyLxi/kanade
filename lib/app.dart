@@ -42,7 +42,7 @@ Future<void> initApp({
 }) async {
   MediaKit.ensureInitialized();
   await RustLib.init();
-  await setupWindow(show: !hidden);
+  await setupWindow();
   final directory = dataDir ?? (await getApplicationSupportDirectory()).path;
   if (separateAndroidPlayback) {
     await api.initUiCore(dataDir: directory);
@@ -59,6 +59,7 @@ Future<void> initApp({
       ),
     );
   }
+  if (!hidden) showWindowAfterFirstFrame();
 }
 
 /// 全部状态对象。[mediaSession] 为 false 时不接系统媒体卡片（集成测试用）。
