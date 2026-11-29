@@ -105,11 +105,14 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
   final _sidebarRoutes = List<Route<dynamic>?>.filled(3, null);
 
   /// 从侧栏打开的歌单还在最上面时点了标签，被切走的标签下次回来时是首页。
+  /// 发现和「我的」不管开着什么页面都这样。
   final _reset = <int>{};
 
   void _selectFromSidebar(int i) {
     final top = _depths[_tab].top;
-    if (i != _tab && top != null && top == _sidebarRoutes[_tab]) {
+    if (i != _tab &&
+        top != null &&
+        (_tab != 1 || top == _sidebarRoutes[_tab])) {
       _reset.add(_tab);
     }
     _select(i);
