@@ -30,6 +30,8 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 - `_RemotePlayerController` (`remote_player_controller.dart`) is used on Android when `KANADE_SEPARATE_ANDROID_PLAYBACK` is set (the default). Playback runs in a separate Flutter engine (`androidPlaybackMain` → `runAndroidPlayback()` in `android_playback_service.dart`), which itself runs a `_LocalPlayerController`. The UI talks to it over a Unix socket (`<dataDir>/playback.sock`) using newline-delimited JSON (`android_playback_connection.dart`, `playback_messages.dart`).
 - On Android the UI process calls `api.initUiCore` (no audio cache) and the playback process calls `api.initCore`. Only the playback process opens the audio cache.
 - Playback-facing changes usually touch both sides. Anything the UI needs from the player must go through the message protocol on Android.
+- Shared logic in the abstract `PlayerController`: the queue and position persist through `PlayerSessionStore` (prefs `last_session` / `last_session_queue`; the queue is rewritten only when it is replaced), and smart shuffle ordering comes from `smart_shuffle.dart` (play history scoring, singer spacing).
+- Audio effects (equalizer, float output, ReplayGain fallback) are mpv `af` filters labelled `@kanade*` that `_LocalPlayerController` adds and removes through `native.command`.
 
 ### Audio sources and caching
 
