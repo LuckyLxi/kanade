@@ -39,6 +39,9 @@ class PlayerBarAnchor {
   /// 按下时播放条以中心放大的倍数。变形从放大后的样子长出去，玻璃和转场层才对得上。
   final pressScale = ValueNotifier(1.0);
 
+  /// 收起的动画快落回播放条时调用一次（见 [PlayerMorph.landAt]），播放条借此接着收缩的势头回弹一下。
+  VoidCallback? onLand;
+
   Rect? get rect => _globalRect(barKey);
   Rect? get coverRect => _globalRect(coverKey);
 
@@ -111,6 +114,21 @@ mixin PlayerMorph {
 
   void stopGrowing() {
     if (anchor?.growing.value == this) anchor!.growing.value = null;
+  }
+
+  /// 收起时过了这个进度就通知播放条落地（[PlayerBarAnchor.onLand]）。
+  /// 缓动最后这段几乎不动，等到真正停下再弹会像另起一下，所以提前一点、形状还在收的时候接上。
+  static const landAt = 0.03;
+
+  double _lastProgress = 0;
+
+  /// 进度变化时调用。手指拖着时不算落地。
+  void syncLanding({required bool animating}) {
+    final t = progress;
+    if (animating && t < landAt && _lastProgress >= landAt) {
+      anchor?.onLand?.call();
+    }
+    _lastProgress = t;
   }
 }
 
@@ -200,6 +218,7 @@ class _DragPreview with PlayerMorph {
     _controller.addListener(() {
       artInFlight.value = _controller.value < 1;
       syncGrowing();
+      syncLanding(animating: _controller.isAnimating);
     });
   }
 
@@ -356,6 +375,7 @@ class PlayerRoute extends ModalRoute<void> with PlayerMorph {
   void _onTick() {
     artInFlight.value = anchor != null && controller!.value < 1;
     syncGrowing();
+    syncLanding(animating: controller!.isAnimating);
   }
 
   void _onStatus(AnimationStatus status) {

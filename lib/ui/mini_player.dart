@@ -141,8 +141,26 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
     ),
   );
 
+  /// 播放页收起落回来时，接着形状收缩的势头再缩一点点，弹回原样。
+  void _land() => _press.animateWith(
+    SpringSimulation(
+      _releaseSpring,
+      _press.value,
+      1,
+      _press.velocity - 0.7,
+      snapToEnd: true,
+    ),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _anchor.onLand = _land;
+  }
+
   @override
   void dispose() {
+    if (_anchor.onLand == _land) _anchor.onLand = null;
     _swipe.dispose();
     _nudge.dispose();
     _finger.dispose();
