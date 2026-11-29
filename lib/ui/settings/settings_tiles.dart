@@ -314,6 +314,49 @@ class _SegmentedItem extends StatelessWidget {
   }
 }
 
+/// 标题右边是当前值，下面一条滑块。
+class _SliderItem extends StatelessWidget {
+  const _SliderItem({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.slider,
+  });
+
+  final IconData icon;
+  final String title;
+  final String value;
+  final Widget slider;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _Tile(icon),
+              const SizedBox(width: 14),
+              Expanded(child: _Label(title: title)),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          Padding(padding: const EdgeInsets.only(left: 40), child: slider),
+        ],
+      ),
+    );
+  }
+}
+
 /// 选中是白底黑字（浅色是黑底白字）。
 class _Segment extends StatelessWidget {
   const _Segment({

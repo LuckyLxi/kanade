@@ -402,7 +402,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noLyrics => '暂无歌词';
 
   @override
-  String get lyricOptions => '歌词显示';
+  String get lyricOptions => '歌词设置';
 
   @override
   String get lyricWordByWord => '逐字歌词';
@@ -427,6 +427,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get lyricKeepScreenOnHint => '停在歌词页时屏幕不会自动熄灭';
+
+  @override
+  String get lyricFontSize => '字号';
+
+  @override
+  String get lyricFontWeight => '粗细';
+
+  @override
+  String get lyricAlign => '对齐';
+
+  @override
+  String get lyricBlur => '歌词模糊';
+
+  @override
+  String get lyricBlurHint => '离当前句越远越模糊';
+
+  @override
+  String get lyricStagger => '交错动画';
+
+  @override
+  String get lyricStaggerHint => '换句时歌词一行接一行依次滑动';
 
   @override
   String get softwareRendering => '禁用硬件加速';

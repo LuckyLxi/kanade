@@ -427,7 +427,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noLyrics => 'No lyrics';
 
   @override
-  String get lyricOptions => 'Lyrics display';
+  String get lyricOptions => 'Lyrics settings';
 
   @override
   String get lyricWordByWord => 'Word-by-word lyrics';
@@ -455,6 +455,28 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get lyricKeepScreenOnHint =>
       'The screen stays on while the lyrics page is open';
+
+  @override
+  String get lyricFontSize => 'Font size';
+
+  @override
+  String get lyricFontWeight => 'Font weight';
+
+  @override
+  String get lyricAlign => 'Alignment';
+
+  @override
+  String get lyricBlur => 'Lyrics blur';
+
+  @override
+  String get lyricBlurHint => 'Blur lines further from the current one';
+
+  @override
+  String get lyricStagger => 'Staggered animation';
+
+  @override
+  String get lyricStaggerHint =>
+      'Lines slide one after another when the lyric changes';
 
   @override
   String get softwareRendering => 'Disable hardware acceleration';

@@ -147,6 +147,57 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
             onChanged: lyric.setTranslation,
           ),
         ),
+        _SliderItem(
+          icon: Icons.format_size_rounded,
+          title: l.lyricFontSize,
+          value: '${lyric.fontSize}',
+          slider: LyricFontSizeSlider(lyric),
+        ),
+        _SliderItem(
+          icon: Icons.format_bold_rounded,
+          title: l.lyricFontWeight,
+          value: '${lyric.fontWeight}',
+          slider: LyricFontWeightSlider(lyric),
+        ),
+        _SegmentedItem(
+          icon: lyric.centered
+              ? Icons.format_align_center_rounded
+              : Icons.format_align_left_rounded,
+          title: l.lyricAlign,
+          segments: [
+            for (final (centered, text) in [
+              (false, l.alignLeft),
+              (true, l.alignCenter),
+            ])
+              _Segment(
+                selected: lyric.centered == centered,
+                onTap: () => lyric.setCentered(centered),
+                child: Text(text),
+              ),
+          ],
+        ),
+        _Item(
+          icon: Icons.blur_on_rounded,
+          title: l.lyricBlur,
+          hint: l.lyricBlurHint,
+          onTap: () => lyric.setBlur(!lyric.blur),
+          trailing: Switch(
+            value: lyric.blur,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: lyric.setBlur,
+          ),
+        ),
+        _Item(
+          icon: Icons.waves_rounded,
+          title: l.lyricStagger,
+          hint: l.lyricStaggerHint,
+          onTap: () => lyric.setStagger(!lyric.stagger),
+          trailing: Switch(
+            value: lyric.stagger,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: lyric.setStagger,
+          ),
+        ),
         if (Platform.isAndroid)
           _Item(
             icon: Icons.light_mode_outlined,

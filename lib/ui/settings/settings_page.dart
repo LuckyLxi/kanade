@@ -25,6 +25,7 @@ import '../color_picker_dialog.dart';
 import '../download_actions.dart';
 import '../glass_dropdown.dart';
 import '../kanade_dialog.dart';
+import '../lyric_options_sheet.dart';
 import '../smooth_scroll.dart';
 import '../theme_reveal.dart';
 import '../toast.dart';

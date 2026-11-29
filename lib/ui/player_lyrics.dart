@@ -12,11 +12,13 @@ import '../player/player_controller.dart';
 import '../settings/lyric_settings.dart';
 import '../src/rust/api/types.dart';
 
-/// Apple Music 式歌词：大号粗体左对齐，当前行从左到右逐渐点亮，
+/// Apple Music 式歌词：大号粗体，当前行从左到右逐渐点亮，
 /// 离当前行越远越暗越模糊。用户手动滚动时调亮歌词并取消模糊，3 秒后恢复自动跟随。
+/// 字号、粗细、对齐、模糊和波浪错开按 [LyricSettings] 来。
 class LyricView extends StatefulWidget {
   const LyricView({super.key, this.fontSize = 28});
 
+  /// 默认字号。用户调过时按 [LyricSettings.fontSize] 相对默认 28 的比例缩放，宽屏的 36 也跟着变。
   final double fontSize;
 
   @override
@@ -78,6 +80,9 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
   int _waveFrom = 0;
   int _waveDir = 1;
 
+  /// 关掉时所有行同时出发。
+  bool _staggered = true;
+
   /// 各行拉回原位的弹簧：临界阻尼不回弹，大约半秒滑到位。
   static const _omega = 11.0;
 
@@ -107,6 +112,15 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
   void _onRevealStatus(AnimationStatus _) {
     if (_revealing) return;
     // 停下的这一帧高度还在变，排完这一帧再放开
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_revealing) _anchoring = false;
+    });
+  }
+
+  (double, FontWeight, bool)? _font;
+
+  void _anchorOneFrame() {
+    _anchoring = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_revealing) _anchoring = false;
     });
@@ -145,8 +159,12 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
 
   /// 第 [i] 行在这一波里第几个出发：顺着滑动方向在前面的先走，往后一行晚一步，
   /// 这样各行只会拉开、不会叠到一起。往下翻（内容往上滑）时上面的先走，往回跳时下面的先走。
-  int _step(int i) => (_waveDir > 0 ? i - _waveFrom + 1 : _waveFrom - i + 1)
-      .clamp(0, _staggerSteps);
+  int _step(int i) => !_staggered
+      ? 0
+      : (_waveDir > 0 ? i - _waveFrom + 1 : _waveFrom - i + 1).clamp(
+          0,
+          _staggerSteps,
+        );
 
   /// 第 [i] 行这一刻离它的新位置还差多少。
   double _offset(int i) => i < _off.length ? _off[i] : 0;
@@ -221,6 +239,19 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
       (s) => s.translation,
     );
     final wordByWord = context.select<LyricSettings, bool>((s) => s.wordByWord);
+    final fontScale = context.select<LyricSettings, double>(
+      (s) => s.fontSize / LyricSettings.defaultFontSize,
+    );
+    final weight = context.select<LyricSettings, FontWeight>((s) => s.weight);
+    final centered = context.select<LyricSettings, bool>((s) => s.centered);
+    final blur = context.select<LyricSettings, bool>((s) => s.blur);
+    _staggered = context.select<LyricSettings, bool>((s) => s.stagger);
+    final font = (fontScale, weight, centered);
+    if (font != _font) {
+      // 字号、粗细、对齐一变各行高度都变，当前行按在原地，不被挤出屏幕
+      if (_font != null) _anchorOneFrame();
+      _font = font;
+    }
     if (romaji != _romaji) {
       _romaji = romaji;
       _reveal(_romajiShown, romaji);
@@ -231,8 +262,8 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
     }
     final l = AppLocalizations.of(context);
     final big = TextStyle(
-      fontSize: widget.fontSize,
-      fontWeight: FontWeight.w800,
+      fontSize: widget.fontSize * fontScale,
+      fontWeight: weight,
       height: 1.25,
     );
     if (lyric == null || (lyric.lines.isEmpty && lyric.plain.isEmpty)) {
@@ -253,8 +284,9 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
           padding: const EdgeInsets.fromLTRB(24, 24, 24, 120),
           child: Text(
             lyric.plain,
+            textAlign: centered ? TextAlign.center : TextAlign.start,
             style: big.copyWith(
-              fontSize: widget.fontSize * 0.7,
+              fontSize: big.fontSize! * 0.7,
               color: Colors.white70,
             ),
           ),
@@ -323,8 +355,9 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
                             romaji: _romajiShown,
                             translation: _transShown,
                             wordByWord: wordByWord,
+                            centered: centered,
                             free: _free,
-                            blur: _blur,
+                            blur: blur ? _blur : kAlwaysDismissedAnimation,
                             // 上一波还没滑完又换句：大小明暗也直接接着变，不再停下来等
                             delay: _free.value || _waveTicker.isActive
                                 ? Duration.zero
@@ -452,6 +485,7 @@ class _LyricBlur extends SingleChildRenderObjectWidget {
     required this.strength,
     required this.scale,
     required this.scaling,
+    required this.centered,
     super.child,
   });
 
@@ -460,11 +494,12 @@ class _LyricBlur extends SingleChildRenderObjectWidget {
   /// 1 是正常模糊，0 是完全不糊（手动滚动时）。
   final Animation<double> strength;
 
-  /// 这一行眼下的大小，以左边中点为准。
+  /// 这一行眼下的大小，左对齐时以左边中点为准，居中时以中间略偏上为准。
   final double scale;
 
   /// 大小还在变：按图片缩放；停稳了直接按这个大小画字。
   final bool scaling;
+  final bool centered;
 
   @override
   _RenderLyricBlur createRenderObject(BuildContext context) => _RenderLyricBlur(
@@ -472,6 +507,7 @@ class _LyricBlur extends SingleChildRenderObjectWidget {
     strength,
     scale,
     scaling,
+    centered,
     MediaQuery.devicePixelRatioOf(context),
   );
 
@@ -482,6 +518,7 @@ class _LyricBlur extends SingleChildRenderObjectWidget {
       ..strength = strength
       ..scale = scale
       ..scaling = scaling
+      ..centered = centered
       ..pixelRatio = MediaQuery.devicePixelRatioOf(context);
   }
 }
@@ -492,8 +529,21 @@ class _RenderLyricBlur extends RenderProxyBox {
     this._strength,
     this._scale,
     this._scaling,
+    this._centered,
     this._pixelRatio,
   );
+
+  bool _centered;
+  set centered(bool value) {
+    if (_centered == value) return;
+    _centered = value;
+    markNeedsPaint();
+  }
+
+  /// 缩放的原点。居中时放在中间偏上：下面跟着翻译、罗马音时，原文看着是从自己的中心放大。
+  Offset get _origin => _centered
+      ? Offset(size.width / 2, size.height * 0.4)
+      : Offset(0, size.height / 2);
 
   double _scale;
   set scale(double value) {
@@ -509,9 +559,12 @@ class _RenderLyricBlur extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  Matrix4 get _matrix => Matrix4.translationValues(0, size.height / 2, 0)
-    ..scaleByDouble(_scale, _scale, 1, 1)
-    ..translateByDouble(0, -size.height / 2, 0, 1);
+  Matrix4 get _matrix {
+    final o = _origin;
+    return Matrix4.translationValues(o.dx, o.dy, 0)
+      ..scaleByDouble(_scale, _scale, 1, 1)
+      ..translateByDouble(-o.dx, -o.dy, 0, 1);
+  }
 
   final _transformLayer = LayerHandle<TransformLayer>();
 
@@ -620,9 +673,7 @@ class _RenderLyricBlur extends RenderProxyBox {
         }
         // 对齐到整数物理像素：模糊比较强时，位置差不到一个像素糊出来的结果也会不一样，滑动时会跟着抖
         final origin =
-            (localToGlobal(Offset.zero) +
-                Offset(0, size.height / 2 * (1 - _scale))) *
-            _pixelRatio;
+            (localToGlobal(Offset.zero) + _origin * (1 - _scale)) * _pixelRatio;
         final snap =
             Offset(
               origin.dx.roundToDouble() - origin.dx,
@@ -681,6 +732,7 @@ class _Line extends StatelessWidget {
     required this.romaji,
     required this.translation,
     required this.wordByWord,
+    required this.centered,
     required this.free,
     required this.blur,
     required this.delay,
@@ -697,6 +749,7 @@ class _Line extends StatelessWidget {
   final Animation<double> romaji;
   final Animation<double> translation;
   final bool wordByWord;
+  final bool centered;
   final ValueListenable<bool> free;
 
   /// 模糊的强弱，见 [_LyricBlur.strength]。
@@ -718,10 +771,12 @@ class _Line extends StatelessWidget {
     // 手动滚动时不改大小：那一下全部歌词一起缩放，每行都要当图片缩，会卡
     final scale = active ? 1.0 : (0.91 - distance * 0.03).clamp(0.8, 0.88);
     final empty = line.text.trim().isEmpty;
+    // 小字比原文细两档，默认 w800 时就是 w600；最细到 w300，再细小字就看不清了
     final transStyle = style.copyWith(
       fontSize: style.fontSize! * 0.6,
-      fontWeight: FontWeight.w600,
+      fontWeight: FontWeight.values[max(2, style.fontWeight!.value ~/ 100 - 3)],
     );
+    final align = centered ? TextAlign.center : TextAlign.start;
     final duration = _glide + delay;
     final curve = Interval(
       delay.inMilliseconds / duration.inMilliseconds,
@@ -746,6 +801,7 @@ class _Line extends StatelessWidget {
             scale: s,
             // 还在变的时候按图片缩放，停稳了直接按这个大小画字
             scaling: (s - scale).abs() > 0.001,
+            centered: centered,
             // 每行的内容单独一层：滑动、缩放、模糊都只动图层，当前行逐帧点亮也只重画它自己
             child: RepaintBoundary(child: child),
           ),
@@ -753,7 +809,10 @@ class _Line extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: empty
                 ? (active
-                      ? _InterludeDots(size: style.fontSize! * 0.35)
+                      ? _InterludeDots(
+                          size: style.fontSize! * 0.35,
+                          centered: centered,
+                        )
                       : SizedBox(height: style.fontSize! * 0.4))
                 : ValueListenableBuilder(
                     valueListenable: free,
@@ -766,7 +825,9 @@ class _Line extends StatelessWidget {
                       child: child,
                     ),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: centered
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
                       children: [
                         active
                             ? _Sweep(
@@ -774,9 +835,11 @@ class _Line extends StatelessWidget {
                                 nextMs: nextMs,
                                 words: wordByWord ? line.words : const [],
                                 style: style,
+                                centered: centered,
                               )
                             : Text(
                                 line.text,
+                                textAlign: align,
                                 style: style.copyWith(color: Colors.white),
                               ),
                         if (line.roma.isNotEmpty)
@@ -786,6 +849,7 @@ class _Line extends StatelessWidget {
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
                                 line.roma,
+                                textAlign: align,
                                 style: transStyle.copyWith(
                                   color: Colors.white70,
                                 ),
@@ -799,6 +863,7 @@ class _Line extends StatelessWidget {
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
                                 line.trans,
+                                textAlign: align,
                                 style: transStyle.copyWith(
                                   color: Colors.white70,
                                 ),
@@ -823,6 +888,7 @@ class _Sweep extends StatefulWidget {
     required this.nextMs,
     required this.words,
     required this.style,
+    required this.centered,
   });
 
   final LyricLine line;
@@ -831,6 +897,7 @@ class _Sweep extends StatefulWidget {
   /// 空的就按整行时间亮。
   final List<LyricWord> words;
   final TextStyle style;
+  final bool centered;
 
   @override
   State<_Sweep> createState() => _SweepState();
@@ -854,7 +921,8 @@ class _SweepState extends State<_Sweep> {
         t.style == style &&
         t.scaler == scaler &&
         t.locale == locale &&
-        t.heights == heights) {
+        t.heights == heights &&
+        t.centered == widget.centered) {
       return t;
     }
     t?.dispose();
@@ -865,6 +933,7 @@ class _SweepState extends State<_Sweep> {
       locale,
       heights,
       width,
+      widget.centered,
     );
   }
 
@@ -923,17 +992,20 @@ class _SweepText {
     this.locale,
     this.heights,
     this.width,
+    this.centered,
   ) {
+    // 居中时占满整宽，每行在里面居中，和旁边居中的 Text 位置一致
     TextPainter painter(Color color) => TextPainter(
       text: TextSpan(
         text: text,
         style: style.copyWith(color: color),
       ),
+      textAlign: centered ? TextAlign.center : TextAlign.start,
       textDirection: TextDirection.ltr,
       textScaler: scaler,
       locale: locale,
       textHeightBehavior: heights,
-    )..layout(maxWidth: width);
+    )..layout(minWidth: centered ? width : 0, maxWidth: width);
     lit = painter(Colors.white);
     dim = painter(const Color(0x88FFFFFF));
 
@@ -970,6 +1042,7 @@ class _SweepText {
   final Locale? locale;
   final TextHeightBehavior? heights;
   final double width;
+  final bool centered;
   late final TextPainter lit;
   late final TextPainter dim;
   final lines = <({Rect row, double from, double to, int start, int end})>[];
@@ -1076,9 +1149,10 @@ double _sungChars(List<LyricWord> words, int ms) {
 
 /// 间奏时的三个呼吸圆点。
 class _InterludeDots extends StatefulWidget {
-  const _InterludeDots({required this.size});
+  const _InterludeDots({required this.size, required this.centered});
 
   final double size;
+  final bool centered;
 
   @override
   State<_InterludeDots> createState() => _InterludeDotsState();
@@ -1104,10 +1178,13 @@ class _InterludeDotsState extends State<_InterludeDots>
       child: AnimatedBuilder(
         animation: _c,
         builder: (_, _) => Row(
+          mainAxisAlignment: widget.centered
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
           children: [
             for (var i = 0; i < 3; i++)
               Padding(
-                padding: EdgeInsets.only(right: widget.size * 0.6),
+                padding: EdgeInsets.only(left: i > 0 ? widget.size * 0.6 : 0),
                 child: Transform.scale(
                   scale:
                       0.7 +

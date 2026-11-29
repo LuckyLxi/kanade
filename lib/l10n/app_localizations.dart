@@ -822,7 +822,7 @@ abstract class AppLocalizations {
   /// No description provided for @lyricOptions.
   ///
   /// In zh, this message translates to:
-  /// **'歌词显示'**
+  /// **'歌词设置'**
   String get lyricOptions;
 
   /// No description provided for @lyricWordByWord.
@@ -872,6 +872,48 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'停在歌词页时屏幕不会自动熄灭'**
   String get lyricKeepScreenOnHint;
+
+  /// No description provided for @lyricFontSize.
+  ///
+  /// In zh, this message translates to:
+  /// **'字号'**
+  String get lyricFontSize;
+
+  /// No description provided for @lyricFontWeight.
+  ///
+  /// In zh, this message translates to:
+  /// **'粗细'**
+  String get lyricFontWeight;
+
+  /// No description provided for @lyricAlign.
+  ///
+  /// In zh, this message translates to:
+  /// **'对齐'**
+  String get lyricAlign;
+
+  /// No description provided for @lyricBlur.
+  ///
+  /// In zh, this message translates to:
+  /// **'歌词模糊'**
+  String get lyricBlur;
+
+  /// No description provided for @lyricBlurHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'离当前句越远越模糊'**
+  String get lyricBlurHint;
+
+  /// No description provided for @lyricStagger.
+  ///
+  /// In zh, this message translates to:
+  /// **'交错动画'**
+  String get lyricStagger;
+
+  /// No description provided for @lyricStaggerHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'换句时歌词一行接一行依次滑动'**
+  String get lyricStaggerHint;
 
   /// No description provided for @softwareRendering.
   ///
