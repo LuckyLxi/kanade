@@ -452,16 +452,16 @@ class _LoggedInState extends State<_LoggedIn> {
                     quality: KanadeGlass.navigationQuality,
                     semanticLabel: l.createPlaylist,
                     icon: Icon(Icons.add_rounded, color: scheme.onSurface),
-                    onPressed: _creating
-                        ? null
-                        : () async {
-                            setState(() => _creating = true);
-                            try {
-                              await createPlaylist(context);
-                            } finally {
-                              if (mounted) setState(() => _creating = false);
-                            }
-                          },
+                    // 禁用态会给按钮套 Opacity，玻璃随之消失，所以在回调里挡连点。
+                    onPressed: () async {
+                      if (_creating) return;
+                      _creating = true;
+                      try {
+                        await createPlaylist(context);
+                      } finally {
+                        _creating = false;
+                      }
+                    },
                   ),
                 ),
               ),
