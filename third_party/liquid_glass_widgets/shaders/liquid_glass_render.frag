@@ -603,7 +603,10 @@ void main() {
             // Kanade patch: the reference weights dispersion by x*y, which
             // vanishes on the axes where tab icons and segment labels cross
             // the lens. Use a constant split, as interactive_indicator.frag.
-            dispersionStrength = uChromaticAberration;
+            // Only on the outer rim: further in the split lands on the
+            // icons and labels under the lens and reads as a double image.
+            dispersionStrength = uChromaticAberration
+                * (1.0 - smoothstep(1.0 * dprScale, 4.0 * dprScale, rimDist));
         }
         vec2 redOffset  = displacement * (1.0 + dispersionStrength);
         vec2 blueOffset = displacement * (1.0 - dispersionStrength);

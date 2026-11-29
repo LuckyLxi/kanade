@@ -290,7 +290,9 @@ void main() {
   // horizontal axis, which is exactly where a segmented control's labels
   // cross the lens, so it is left out here.
   if (uLensModel > 1.5) {
-    chromaticShift = (localRefracted - posInBg) * uChromaticAberration;
+    // Only on the outer rim, as in liquid_glass_render.frag.
+    chromaticShift = (localRefracted - posInBg) * uChromaticAberration
+        * (1.0 - smoothstep(1.0, 4.0, max(-dist, 0.0)));
   }
   
   vec3 bg;
