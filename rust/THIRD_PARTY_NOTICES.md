@@ -1,6 +1,6 @@
 # qmweb-sign
 
-The QQ Music `zzc` / `ag-1` protocol in `src/qq/sign.rs` is based on:
+The QQ Music `zzc` request signing in `src/qq/sign.rs` is based on:
 https://github.com/jixunmoe/qmweb-sign/tree/15305a3cc39f80eb1646ab2bae46468231765736
 
 MIT License

@@ -20,7 +20,6 @@ use super::client::{core, UA};
 use super::encrypted_audio::{content_range, EncryptedAudio};
 use super::qmc::Qmc;
 use super::quality;
-use super::{dts, nac, ra360};
 use crate::api::types::Quality;
 
 const LIMIT_PREF: &str = "pref:audio_cache_limit_mb";
@@ -470,12 +469,7 @@ impl AudioCache {
                     p.downloaded = written;
                 })
             };
-            match d.quality {
-                Quality::Dts => dts::decode(&encoded, &output, &d.cancelled, &progress),
-                Quality::Aicodec => nac::decode(&encoded, &output, &d.cancelled, &progress),
-                Quality::Ra360 => ra360::decode(&encoded, &output, &d.cancelled, &progress),
-                _ => unreachable!("only decoded qualities use this download"),
-            }
+            quality::decode_pcm(d.quality, &encoded, &output, &d.cancelled, &progress)
         })
         .await?
     }

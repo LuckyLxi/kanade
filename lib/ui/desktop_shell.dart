@@ -109,7 +109,7 @@ class _SidebarState extends State<_Sidebar> {
     final request = ++_request;
     // 侧栏只是快捷入口，加载失败就保持原样，完整列表在“我的”里
     unawaited(
-      api.getUserPlaylists().then<void>((lists) {
+      context.read<LibraryController>().userPlaylists().then<void>((lists) {
         if (mounted && request == _request) setState(() => _lists = lists);
       }, onError: (_) {}),
     );

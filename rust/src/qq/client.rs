@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::error::ApiError;
 use super::secret;
-use super::sign::{decode_ag1, encrypt_ag1, hash33, sign};
+use super::sign::{hash33, sign};
 use super::store::Store;
 use crate::api::types::SessionEndReason;
 
@@ -398,35 +398,6 @@ impl Core {
             .header("Cookie", self.cookie_header().context(ApiError::NotLoggedIn)?)
             .json(&body).send().await?.error_for_status()?.json().await
             .context(ApiError::bad_response("failed to parse Android write response"))?;
-        musicu_result(response, module, method)
-    }
-
-    /// 网页签名加密通道；当前红心使用与登录凭证匹配的 Android 客户端通道。
-    pub async fn signed_web_musicu(&self, module: &str, method: &str, param: Value) -> Result<Value> {
-        let session = self.session().context(ApiError::NotLoggedIn)?;
-        let token = hash33(&session.musickey, 5381);
-        let body = json!({
-            "comm": {
-                "uin": session.uin, "authst": session.musickey, "format": "json",
-                "ct": 24, "cv": 4747474, "platform": "yqq.json",
-                "g_tk": token, "g_tk_new_20200303": token,
-                "inCharset": "utf-8", "outCharset": "utf-8", "notice": 0, "needNewCode": 1,
-            },
-            "req_0": {"module": module, "method": method, "param": param},
-        }).to_string();
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(15)).gzip(true).build()?;
-        let bytes = http.post("https://u6.y.qq.com/cgi-bin/musics.fcg")
-            .query(&[("_", now_ms().to_string()), ("encoding", "ag-1".into()), ("sign", sign(&body))])
-            .header("User-Agent", UA)
-            .header("Referer", "https://y.qq.com/")
-            .header("Origin", "https://y.qq.com")
-            .header("Cookie", self.cookie_header().context(ApiError::NotLoggedIn)?)
-            .header("Content-Type", "text/plain")
-            .header("Accept", "application/octet-stream")
-            .body(encrypt_ag1(&body)?)
-            .send().await?.error_for_status()?.bytes().await?;
-        let response = decode_ag1(&bytes)?;
         musicu_result(response, module, method)
     }
 

@@ -16,7 +16,7 @@ use tokio::runtime::Handle;
 use super::client::{core, UA};
 use super::error::ApiError;
 use super::qmc::Qmc;
-use super::{dts, music, nac, parse, quality, ra360};
+use super::{music, parse, quality};
 use crate::api::types::{
     DownloadEvent, DownloadItem, DownloadState, Quality, Song, SongUrl,
 };
@@ -847,14 +847,7 @@ impl Downloader {
         }
         let (q, part, stop) = (src.quality, part.to_path_buf(), stop.clone());
         let size = tokio::task::spawn_blocking(move || {
-            let progress = |_, _| {};
-            let cancel = &stop.flag;
-            match q {
-                Quality::Dts => dts::decode(&encoded, &part, cancel, &progress),
-                Quality::Aicodec => nac::decode(&encoded, &part, cancel, &progress),
-                Quality::Ra360 => ra360::decode(&encoded, &part, cancel, &progress),
-                _ => unreachable!("only decoded qualities use this download"),
-            }
+            quality::decode_pcm(q, &encoded, &part, &stop.flag, &|_, _| {})
         })
         .await??;
         rec.received = size;

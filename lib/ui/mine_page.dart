@@ -14,7 +14,6 @@ import '../data/data_ext.dart';
 import '../download/download_controller.dart';
 import '../l10n/l10n_ext.dart';
 import '../library/library_controller.dart';
-import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/error.dart';
 import '../src/rust/api/types.dart';
 import 'downloads_page.dart';
@@ -258,7 +257,7 @@ Future<_Playlists> _loadPlaylists(LibraryController library) async {
     (l) => {for (final p in l) p.tid.toString(): p},
     onError: (_) => <String, MyPlaylist>{},
   );
-  final all = await api.getUserPlaylists();
+  final all = await library.userPlaylists();
   return (all, await own);
 }
 

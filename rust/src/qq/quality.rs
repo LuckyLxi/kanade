@@ -188,6 +188,22 @@ pub(super) fn max_encoded_bytes(quality: Quality) -> usize {
     (if quality == Quality::Ra360 { 128 } else { 32 }) * 1024 * 1024
 }
 
+/// 把整首读进内存的 DTS:X / NAC / 360RA 解码成 WAV，返回文件大小。
+pub(super) fn decode_pcm(
+    quality: Quality,
+    encoded: &[u8],
+    output: &std::path::Path,
+    cancelled: &std::sync::atomic::AtomicBool,
+    progress: &dyn Fn(u64, u64),
+) -> Result<u64> {
+    match quality {
+        Quality::Dts => dts::decode(encoded, output, cancelled, progress),
+        Quality::Aicodec => nac::decode(encoded, output, cancelled, progress),
+        Quality::Ra360 => ra360::decode(encoded, output, cancelled, progress),
+        _ => unreachable!("only decoded qualities use this download"),
+    }
+}
+
 fn ensure_playable(quality: Quality) -> Result<()> {
     match unsupported_reason(quality) {
         Some(Reason::Unverified) => bail!(ApiError::UnverifiedFormat),

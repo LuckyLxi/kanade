@@ -46,6 +46,7 @@ class LibraryController extends ChangeNotifier {
 
   void _onAuthChanged() {
     _liked = {};
+    _loadingPlaylists = null;
     notifyListeners();
     if (_auth.loggedIn) unawaited(refreshLiked());
   }
@@ -83,37 +84,51 @@ class LibraryController extends ChangeNotifier {
   int get playlistsVersion => _playlistsVersion;
   int _playlistsVersion = 0;
 
-  Future<MyPlaylist> createPlaylist(String name) async {
-    final playlist = await api.createPlaylist(name: name);
+  /// 改动前发出的请求拿到的是旧列表，改动后不再共用。
+  void _playlistsChanged() {
+    _loadingPlaylists = null;
     _playlistsVersion++;
     notifyListeners();
+  }
+
+  Future<List<PlaylistBrief>>? _loadingPlaylists;
+
+  /// 侧栏和“我的”同时要歌单列表时共用一次请求。
+  Future<List<PlaylistBrief>> userPlaylists() {
+    if (_loadingPlaylists case final f?) return f;
+    late final Future<List<PlaylistBrief>> f;
+    f = api.getUserPlaylists().whenComplete(() {
+      if (identical(_loadingPlaylists, f)) _loadingPlaylists = null;
+    });
+    return _loadingPlaylists = f;
+  }
+
+  Future<MyPlaylist> createPlaylist(String name) async {
+    final playlist = await api.createPlaylist(name: name);
+    _playlistsChanged();
     return playlist;
   }
 
   Future<void> addToPlaylist(MyPlaylist p, Song s) async {
     await api.addSongToPlaylist(dirId: p.dirId, songId: s.id);
     if (isLikedPlaylist(p)) _like(s);
-    _playlistsVersion++;
-    notifyListeners();
+    _playlistsChanged();
   }
 
   Future<void> removeFromPlaylist(MyPlaylist p, Song s) async {
     await api.removeSongFromPlaylist(dirId: p.dirId, songId: s.id);
     if (isLikedPlaylist(p)) _liked.remove(s.id.toInt());
-    _playlistsVersion++;
-    notifyListeners();
+    _playlistsChanged();
   }
 
   Future<void> renamePlaylist(MyPlaylist p, String name) async {
     await api.renamePlaylist(dirId: p.dirId, name: name);
-    _playlistsVersion++;
-    notifyListeners();
+    _playlistsChanged();
   }
 
   Future<void> deletePlaylist(MyPlaylist p) async {
     await api.deletePlaylist(dirId: p.dirId);
-    _playlistsVersion++;
-    notifyListeners();
+    _playlistsChanged();
   }
 
   /// 歌单 id（tid）属于自己时返回对应歌单，用来决定能不能删歌；没登录或不是自己的返回 null。

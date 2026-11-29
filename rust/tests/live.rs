@@ -533,15 +533,6 @@ async fn desktop_like_iris_and_restore() {
     println!("reported song: favorite confirmed, original unliked state restored");
 }
 
-/// 只读验证 ag-1 请求加密、签名、Cookie 以及响应解码，不提交收藏或取消收藏。
-#[tokio::test]
-#[ignore]
-async fn signed_web_transport_with_readonly_call() {
-    use_desktop_test_login();
-    let data = client::core().signed_web_musicu("music.vipcgi.VipBannerCgi", "QueryVipBanner", serde_json::json!({})).await.unwrap();
-    assert!(data.get("banner").is_some(), "签名加密通道没有返回预期的只读数据");
-}
-
 /// 续期会换掉账号的 musickey；只用 KANADE_TEST_DB_DIR 指向的数据库副本（里面要有带 refresh_key 的登录态），不碰 App 正在用的 kanade.db。
 #[tokio::test]
 #[ignore = "需要网络和带续期凭证的数据库副本；会让该账号的旧 musickey 失效"]
