@@ -600,10 +600,10 @@ void main() {
     } else {
         float dispersionStrength = uChromaticAberration * 0.5;
         if (circularArc) {
-            // Dispersion changes direction between corners and vanishes on
-            // the horizontal/vertical axes, matching the reference's quiet rim.
-            vec2 centred = (geometryUV - vec2(0.5)) * 2.0;
-            dispersionStrength = uChromaticAberration * centred.x * centred.y;
+            // Kanade patch: the reference weights dispersion by x*y, which
+            // vanishes on the axes where tab icons and segment labels cross
+            // the lens. Use a constant split, as interactive_indicator.frag.
+            dispersionStrength = uChromaticAberration;
         }
         vec2 redOffset  = displacement * (1.0 + dispersionStrength);
         vec2 blueOffset = displacement * (1.0 - dispersionStrength);

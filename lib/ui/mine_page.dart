@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -17,6 +18,7 @@ import '../library/library_controller.dart';
 import '../src/rust/api/error.dart';
 import '../src/rust/api/types.dart';
 import 'downloads_page.dart';
+import 'glass.dart';
 import 'kanade_dialog.dart';
 import 'keyed_route.dart';
 import 'playlist_actions.dart';
@@ -42,13 +44,21 @@ class MinePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         actions: [
-          IconButton(
-            tooltip: l.settings,
-            style: IconButton.styleFrom(
-              backgroundColor: scheme.surfaceContainerHigh,
+          Tooltip(
+            message: l.settings,
+            excludeFromSemantics: true,
+            child: TransitionGlass(
+              child: GlassIconButton(
+                size: 40,
+                useOwnLayer: true,
+                settings: KanadeGlass.navigationSettings(context),
+                quality: KanadeGlass.navigationQuality,
+                semanticLabel: l.settings,
+                icon: Icon(Icons.settings_outlined, color: scheme.onSurface),
+                onPressed: () =>
+                    Navigator.of(context).push(SettingsPage.route()),
+              ),
             ),
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => Navigator.of(context).push(SettingsPage.route()),
           ),
           const SizedBox(width: 8),
         ],
@@ -431,30 +441,86 @@ class _LoggedInState extends State<_LoggedIn> {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: l.createPlaylist,
-                icon: const Icon(Icons.add_rounded),
-                onPressed: _creating
-                    ? null
-                    : () async {
-                        setState(() => _creating = true);
-                        try {
-                          await createPlaylist(context);
-                        } finally {
-                          if (mounted) setState(() => _creating = false);
-                        }
-                      },
+              Tooltip(
+                message: l.createPlaylist,
+                excludeFromSemantics: true,
+                child: TransitionGlass(
+                  child: GlassIconButton(
+                    size: 36,
+                    useOwnLayer: true,
+                    settings: KanadeGlass.navigationSettings(context),
+                    quality: KanadeGlass.navigationQuality,
+                    semanticLabel: l.createPlaylist,
+                    icon: Icon(Icons.add_rounded, color: scheme.onSurface),
+                    onPressed: _creating
+                        ? null
+                        : () async {
+                            setState(() => _creating = true);
+                            try {
+                              await createPlaylist(context);
+                            } finally {
+                              if (mounted) setState(() => _creating = false);
+                            }
+                          },
+                  ),
+                ),
               ),
-              Pill(
-                label: l.playlistsCreated,
-                selected: !_collected,
-                onTap: () => setState(() => _collected = false),
-              ),
-              const SizedBox(width: 6),
-              Pill(
-                label: l.playlistsCollected,
-                selected: _collected,
-                onTap: () => setState(() => _collected = true),
+              const SizedBox(width: 8),
+              TransitionGlass(
+                child: SizedBox(
+                  width: 150,
+                  height: 36,
+                  // 槽和导航栏一样是一块玻璃，滑块用导航栏那颗透镜。
+                  // 槽放在旁边而不是包在外面，包在玻璃里的滑块不折射。
+                  // Windows 没有 shader 滤镜，滑块靠这个 scope 截下面的字来折射
+                  child: LiquidGlassScope(
+                    // 截下来的只有字，字之间是透明的，透镜会当成黑色；垫上页面底色
+                    backdropColor: scheme.surface,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: GlassContainer(
+                            useOwnLayer: true,
+                            settings: KanadeGlass.navigationSettings(context),
+                            quality: KanadeGlass.navigationQuality,
+                            shape: const LiquidRoundedRectangle(
+                              borderRadius: 18,
+                            ),
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                        GlassSegmentedControl(
+                          height: 36,
+                          useOwnLayer: true,
+                          settings: KanadeGlass.navigationSettings(context),
+                          quality: KanadeGlass.navigationQuality,
+                          backgroundColor: Colors.transparent,
+                          indicatorSettings: KanadeGlass.indicatorSettings,
+                          indicatorColor: scheme.onSurface.withValues(
+                            alpha: 0.1,
+                          ),
+                          selectedTextStyle: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface,
+                          ),
+                          unselectedTextStyle: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          segments: [
+                            GlassSegment(label: l.playlistsCreated),
+                            GlassSegment(label: l.playlistsCollected),
+                          ],
+                          selectedIndex: _collected ? 1 : 0,
+                          onSegmentSelected: (i) =>
+                              setState(() => _collected = i == 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
           ),

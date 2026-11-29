@@ -62,6 +62,18 @@ uniform float uDpr;
 // iOS 26 reference calibrated at ~0.15.
 uniform float uEdgeAbsorption;
 
+// Kanade patch, slots 34-36: the premium circular-arc lens (GlassLensModel
+// index, displacement in logical px, raw thickness: bevel = thickness / 3).
+uniform float uLensModel;
+uniform float uRefractionAmount;
+uniform float uLensThickness;
+// Kanade patch, slots 37-38: how much the jelly Transform stretches the pill
+// on screen, so the capture is sampled at the size the pill is drawn.
+uniform vec2 uBgScale;
+// Kanade patch, slots 39-42: premultiplied LiquidGlassScope.backdropColor,
+// laid under the capture.
+uniform vec4 uBackdrop;
+
 out vec4 fragColor;
 
 // ── Manual Bilinear Filtering ─────────────────────────────────────────────
@@ -165,7 +177,20 @@ void main() {
   
   // Early exit if outside the shape
   if (mask <= 0.0) {
-    fragColor = vec4(0.0);
+    // Kanade patch: over a light scope backdrop the white bubble vanishes on
+    // the white page; lift it with a soft drop shadow in the clip expansion,
+    // matching the light-mode shadow under the buttons.
+    float backdropLuma = dot(uBackdrop.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float shadowA = 0.0;
+    if (backdropLuma > 0.5 && uInteractionIntensity > 0.001) {
+      vec2 sq = abs(localLogical - vec2(0.0, 3.0) - halfSize) - halfSize
+              + uCornerRadius;
+      float sd = max(length(max(sq, 0.0)) + min(max(sq.x, sq.y), 0.0)
+                     - uCornerRadius, 0.0);
+      shadowA = (0.12 * exp(-sd * sd / 32.0) + 0.08 * exp(-max(dist, 0.0) * 1.5))
+              * clamp(uInteractionIntensity, 0.0, 1.0);
+    }
+    fragColor = vec4(0.0, 0.0, 0.0, shadowA);
     return;
   }
   
@@ -188,7 +213,7 @@ void main() {
   // Sample the background texture with UV coordinates.
   // All values are in LOGICAL pixels for consistency.
   
-  vec2 posInBg = uBackgroundOrigin + localLogical;
+  vec2 posInBg = uBackgroundOrigin + localLogical * uBgScale;
   vec2 uvBase = posInBg / uBackgroundSize;
   
   // --------------------------------------------------------------------------
@@ -222,6 +247,21 @@ void main() {
   //   0.35 means max offset is 35% of widget height
   //   Increase for more dramatic effect, decrease for subtler
   vec2 edgeOffsetLogical = surfaceNormal * edgeInfluence * bendStrength * uSize.y * 0.35;
+  // Kanade patch: with a circular-arc lens use the premium/lightweight_glass
+  // profile instead, so the Windows lens bends as gently as the phone one.
+  if (uLensModel > 1.5) {
+    float inset = max(-dist, 0.0);
+    float bevel = max(0.001, min(uLensThickness / 3.0, min(halfSize.x, halfSize.y)));
+    float slope = clamp(1.0 - inset / bevel, 0.0, 1.0);
+    float arc = 1.0 - sqrt(max(0.0, 1.0 - slope * slope));
+    vec2 direction = surfaceNormal;
+    if (uLensModel > 2.5) {
+      direction += p / max(length(p), 1e-4);
+      direction /= max(length(direction), 1e-4);
+    }
+    edgeOffsetLogical = direction * arc * min(uRefractionAmount, min(halfSize.x, halfSize.y));
+    edgeInfluence = slope;
+  }
   vec2 edgeOffsetUV = edgeOffsetLogical / uBackgroundSize;
   
   // Apply refraction offset along the surface normal.
@@ -245,6 +285,13 @@ void main() {
   // TWEAK: (0.12) - subtle chromatic shift for "Apple style" refraction
   vec2 distort = surfaceNormal * edgeInfluence * uChromaticAberration;
   vec2 chromaticShift = distort * 0.12; 
+  // Kanade patch: arc-lens dispersion. Red and blue take the lens
+  // displacement scaled by 1 ± CA. The premium x·y weighting vanishes on the
+  // horizontal axis, which is exactly where a segmented control's labels
+  // cross the lens, so it is left out here.
+  if (uLensModel > 1.5) {
+    chromaticShift = (localRefracted - posInBg) * uChromaticAberration;
+  }
   
   vec3 bg;
   if (uHasBackground > 0.5) {
@@ -253,15 +300,19 @@ void main() {
     vec2 physBgSize = uBackgroundSize * uDpr;
     vec2 invPhysBgSize = 1.0 / physBgSize;
 
+    // Kanade patch: the capture is premultiplied; composite it over the
+    // scope's backdrop so transparent parts are not read as black.
     if (uChromaticAberration < 0.001) {
       // No chromatic aberration — single bilinear fetch.
-      bg = textureBilinear(localRefracted / uBackgroundSize, physBgSize, invPhysBgSize).rgb;
+      vec4 bgSample = textureBilinear(localRefracted / uBackgroundSize, physBgSize, invPhysBgSize);
+      bg = bgSample.rgb + uBackdrop.rgb * (1.0 - bgSample.a);
     } else {
       // Chromatic aberration: separate RGB channels with bilinear filtering.
-      vec3 colR = textureBilinear((localRefracted + chromaticShift) / uBackgroundSize, physBgSize, invPhysBgSize).rgb;
-      vec3 colG = textureBilinear(localRefracted / uBackgroundSize, physBgSize, invPhysBgSize).rgb;
-      vec3 colB = textureBilinear((localRefracted - chromaticShift) / uBackgroundSize, physBgSize, invPhysBgSize).rgb;
-      bg = vec3(colR.r, colG.g, colB.b);
+      vec4 colR = textureBilinear((localRefracted + chromaticShift) / uBackgroundSize, physBgSize, invPhysBgSize);
+      vec4 colG = textureBilinear(localRefracted / uBackgroundSize, physBgSize, invPhysBgSize);
+      vec4 colB = textureBilinear((localRefracted - chromaticShift) / uBackgroundSize, physBgSize, invPhysBgSize);
+      bg = vec3(colR.r, colG.g, colB.b)
+         + uBackdrop.rgb * (1.0 - vec3(colR.a, colG.a, colB.a));
     }
   } else {
     // SYNTHETIC LIQUID: Use the passed indicator color
@@ -334,6 +385,13 @@ void main() {
 
   // Scale rim brightness with ambientRim parameter
   vec3 rimColor = vec3(1.0) * modifiedRimBrightness * (uAmbientRim * 10.0);
+  // Kanade patch: the arc lens has no all-round hairline, like the premium
+  // shader; only the edges facing the light catch a highlight. The constant
+  // ring read as a white outline whenever the indicator lifted.
+  float arcRim = keyHighlight + kickHighlight;
+  if (uLensModel > 1.5) {
+    rimColor = vec3(arcRim);
+  }
   
   // ==========================================================================
   // COMPOSITE FINAL COLOR
@@ -428,6 +486,7 @@ void main() {
   // Blend from center to edge
   float glassAlpha = mix(baseAlpha, edgeAlpha, edgeInfluence);
   float ringOpacity = borderMask * 0.9 * clamp(uAmbientRim * 10.0, 0.0, 1.0);
+  if (uLensModel > 1.5) ringOpacity = borderMask * clamp(arcRim, 0.0, 0.9);
   glassAlpha = max(glassAlpha, ringOpacity);
 
 

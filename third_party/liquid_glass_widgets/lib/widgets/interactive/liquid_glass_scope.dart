@@ -30,6 +30,7 @@ class LiquidGlassScope extends StatefulWidget {
   /// Creates a new [LiquidGlassScope].
   const LiquidGlassScope({
     required this.child,
+    this.backdropColor,
     super.key,
   });
 
@@ -49,6 +50,18 @@ class LiquidGlassScope extends StatefulWidget {
   ///     ],
   /// The child widget to display.
   final Widget child;
+
+  /// Kanade patch: the colour behind the capture. A capture that holds only
+  /// labels is transparent between them, which the lens would show as black;
+  /// the indicator shader composites the capture over this colour instead.
+  final Color? backdropColor;
+
+  /// Returns the backdrop colour of the nearest ancestor scope.
+  static Color? backdropColorOf(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<_InheritedLiquidGlassScope>()
+        ?.backdropColor;
+  }
 
   /// Returns the background key from the nearest ancestor scope.
   static GlobalKey? of(BuildContext context) {
@@ -70,6 +83,7 @@ class _LiquidGlassScopeState extends State<LiquidGlassScope> {
   Widget build(BuildContext context) {
     return _InheritedLiquidGlassScope(
       backgroundKey: _backgroundKey,
+      backdropColor: widget.backdropColor,
       child: widget.child,
     );
   }
@@ -152,13 +166,16 @@ class GlassBackgroundSource extends StatelessWidget {
 class _InheritedLiquidGlassScope extends InheritedWidget {
   const _InheritedLiquidGlassScope({
     required this.backgroundKey,
+    this.backdropColor,
     required super.child,
   });
 
   final GlobalKey backgroundKey;
+  final Color? backdropColor;
 
   @override
   bool updateShouldNotify(_InheritedLiquidGlassScope oldWidget) {
-    return backgroundKey != oldWidget.backgroundKey;
+    return backgroundKey != oldWidget.backgroundKey ||
+        backdropColor != oldWidget.backdropColor;
   }
 }

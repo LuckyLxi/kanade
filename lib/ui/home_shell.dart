@@ -1006,7 +1006,12 @@ class _TabSwitcherState extends State<_TabSwitcher>
                         // 还得靠快照才真的不重画；GlassSnapshot 让页面里的高画质玻璃（二级页的返回钮）在快照里对得上
                         child: GlassSnapshot(
                           controller: _snapshots[i],
-                          child: RepaintBoundary(child: child),
+                          child: RepaintBoundary(
+                            child: GlassTransitionScope(
+                              animation: _slide,
+                              child: child,
+                            ),
+                          ),
                         ),
                       ),
                     ),

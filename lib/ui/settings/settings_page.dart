@@ -74,6 +74,7 @@ class _SettingsPageState extends State<SettingsPage> {
   var _order = <GlobalKey>[];
   var _current = 0;
   var _wide = false;
+  var _builtWide = false;
 
   /// 点左边分类后正在滚过去。
   var _jumping = false;
@@ -209,18 +210,22 @@ class _SettingsPageState extends State<SettingsPage> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             _wide = constraints.maxWidth >= _wideWidth;
+            if (_wide) _builtWide = true;
+            // 窄屏不用跟着高亮分类，用懒加载列表：进页面那一帧只排看得见的几类，
+            // 一次排完整页要几十毫秒，转场开头会顿一下。排过的留着，滚回来不用重新读数据。
             if (!_wide) {
-              return SingleChildScrollView(
+              return ListView(
                 controller: _scroll,
+                // 宽屏缩成窄屏时各类都已经建好，全接过来，不然看不见的那些会被丢掉重建
+                scrollCacheExtent: _builtWide
+                    ? const ScrollCacheExtent.pixels(100000)
+                    : null,
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < sections.length; i++)
-                      group(i, wide: false),
-                    const BottomSpacer(),
-                  ],
-                ),
+                children: [
+                  for (var i = 0; i < sections.length; i++)
+                    _KeepAlive(child: group(i, wide: false)),
+                  const BottomSpacer(),
+                ],
               );
             }
             return Row(
@@ -288,5 +293,26 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
+  }
+}
+
+class _KeepAlive extends StatefulWidget {
+  const _KeepAlive({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<_KeepAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

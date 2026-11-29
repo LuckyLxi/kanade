@@ -18,6 +18,9 @@
 // DraggableIndicatorPhysics, AnimatedGlassIndicator, and GlassSpring.
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/gestures.dart' show kTouchSlop;
+
+import '../../../widgets/interactive/liquid_glass_scope.dart';
 
 import '../../../constants/glass_defaults.dart';
 import '../../renderer/liquid_glass_renderer.dart';
@@ -178,13 +181,66 @@ class SegmentedControlContentState extends State<SegmentedControlContent> {
 
   // ── Gesture handlers ──────────────────────────────────────────────────────
 
+  Offset _downPosition = Offset.zero;
+  final Stopwatch _downTime = Stopwatch();
+
   void _onDragDown(DragDownDetails details) {
+    _downPosition = details.globalPosition;
+    _downTime
+      ..reset()
+      ..start();
     setState(() => _isDown = true);
   }
 
+  // Kanade patch: pressing on the indicator grabs it where it was touched, so
+  // it neither jumps to centre under the finger nor waits for the touch slop
+  // before moving. Pressing elsewhere keeps the original jump-to-finger drag.
+  bool _grabbed = false;
+  Offset _grabOffset = Offset.zero;
+
+  void _onPointerDown(PointerDownEvent event) {
+    final box = context.findRenderObject()! as RenderBox;
+    final local = box.globalToLocal(event.position);
+    final horizontal = widget.direction == Axis.horizontal;
+    final extent = horizontal ? box.size.width : box.size.height;
+    var center = (widget.selectedIndex + 0.5) / widget.segments.length * extent;
+    if (horizontal && Directionality.of(context) == TextDirection.rtl) {
+      center = extent - center;
+    }
+    final along = (horizontal ? local.dx : local.dy) - center;
+    _grabbed = along.abs() <= extent / widget.segments.length / 2;
+    _grabOffset = !_grabbed
+        ? Offset.zero
+        : horizontal
+            ? Offset(along, 0)
+            : Offset(0, along);
+    setState(() => _isDown = true);
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (!_grabbed || _isDragging || !_isDown) return;
+    setState(() => _mainAlign = _alignmentAt(event.position));
+  }
+
+  // Kanade patch: a grab that never became a drag puts the indicator back. A
+  // pending drag still ends after this (gesture recognizers see the up event
+  // last) and moves it to the tapped segment.
+  void _onPointerRelease() {
+    if (_isDragging) return;
+    setState(() {
+      _isDown = false;
+      if (_grabbed) {
+        _mainAlign = _computeAlignmentForSegment(widget.selectedIndex);
+      }
+    });
+    _grabbed = false;
+  }
+
+  double _alignmentAt(Offset globalPosition) =>
+      _getAlignmentFromGlobalPosition(globalPosition - _grabOffset);
+
   void _onDragUpdate(DragUpdateDetails details) {
-    final nextAlignment =
-        _getAlignmentFromGlobalPosition(details.globalPosition);
+    final nextAlignment = _alignmentAt(details.globalPosition);
     setState(() {
       _isDragging = true;
       _mainAlign = nextAlignment;
@@ -192,6 +248,34 @@ class SegmentedControlContentState extends State<SegmentedControlContent> {
   }
 
   void _onDragEnd(DragEndDetails details) {
+    // Kanade patch: a mouse drag starts after 1 px, so a click made while the
+    // mouse was still moving ended as a drag (and could fling). A quick, short
+    // press is a click on the segment it went down on; the indicator still
+    // follows the pointer from the first pixel of a real drag.
+    final quickClick = _downTime.elapsedMilliseconds < 250 &&
+        (details.globalPosition - _downPosition).distance < kTouchSlop;
+    if (!_isDragging || quickClick) {
+      final box = context.findRenderObject()! as RenderBox;
+      final local = box.globalToLocal(_downPosition);
+      final horizontal = widget.direction == Axis.horizontal;
+      var relative =
+          horizontal ? local.dx / box.size.width : local.dy / box.size.height;
+      if (horizontal && Directionality.of(context) == TextDirection.rtl) {
+        relative = 1 - relative;
+      }
+      final index = (relative * widget.segments.length)
+          .floor()
+          .clamp(0, widget.segments.length - 1);
+      setState(() {
+        _isDragging = false;
+        _isDown = false;
+        _mainAlign = _computeAlignmentForSegment(
+          widget.segments[index].enabled ? index : widget.selectedIndex,
+        );
+      });
+      _onSegmentTap(index);
+      return;
+    }
     setState(() {
       _isDragging = false;
       _isDown = false;
@@ -224,6 +308,8 @@ class SegmentedControlContentState extends State<SegmentedControlContent> {
   }
 
   void _onDragCancel() {
+    // Kanade patch: a scroll won the arena; stop following the finger.
+    _grabbed = false;
     if (_isDragging) {
       final currentRelative = (_mainAlign + 1) / 2;
       final targetSegmentIndex = DraggableIndicatorPhysics.computeTargetIndex(
@@ -293,14 +379,11 @@ class SegmentedControlContentState extends State<SegmentedControlContent> {
     return Listener(
       // Raw pointer events fire BEFORE gesture recognizers and never compete
       // in the gesture arena, so _isDown is always set on the very first event.
-      onPointerDown: (_) => setState(() => _isDown = true),
+      onPointerDown: _onPointerDown,
+      onPointerMove: _onPointerMove,
       // On finger/button lift, clear _isDown if not mid-drag.
-      onPointerUp: (_) {
-        if (!_isDragging) setState(() => _isDown = false);
-      },
-      onPointerCancel: (_) {
-        if (!_isDragging) setState(() => _isDown = false);
-      },
+      onPointerUp: (_) => _onPointerRelease(),
+      onPointerCancel: (_) => _onPointerRelease(),
       child: GestureDetector(
         excludeFromSemantics: true,
         onHorizontalDragDown:
@@ -342,6 +425,12 @@ class SegmentedControlContentState extends State<SegmentedControlContent> {
               value: _isDown || alignmentDelta.abs() > 0.05 ? 1.0 : 0.0,
               builder: (context, thickness, child) {
                 final isPremiumQuality = widget.quality == GlassQuality.premium;
+                // Kanade patch: inside a LiquidGlassScope the standard path
+                // also draws the glass above the labels and samples them, so
+                // the lens refracts the text instead of being a flat tint.
+                final sampleLabels =
+                    !isPremiumQuality && LiquidGlassScope.of(context) != null;
+                final glassOnTop = isPremiumQuality || sampleLabels;
                 return Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -359,7 +448,7 @@ class SegmentedControlContentState extends State<SegmentedControlContent> {
                       isBackgroundIndicator: false,
                       borderRadius: indicatorRadius,
                       paintBackground: true,
-                      paintGlass: !isPremiumQuality,
+                      paintGlass: !glassOnTop,
                       settings: widget.indicatorSettings,
                       pinchStrength: widget.indicatorPinchStrength,
                       expansion: widget.indicatorExpansion,
@@ -367,11 +456,13 @@ class SegmentedControlContentState extends State<SegmentedControlContent> {
                     ),
                     // Segment labels paint between the two indicator passes so
                     // the premium glass layer above can refract them.
-                    child!,
+                    sampleLabels
+                        ? GlassBackgroundSource(child: child!)
+                        : child!,
                     // Pass 2 (premium only) — glass-only pass rendered ABOVE
                     // the labels so the shader samples and refracts them,
                     // matching the iOS 26 refraction seen in GlassTabBar.
-                    if (isPremiumQuality)
+                    if (glassOnTop)
                       AnimatedGlassIndicator(
                         velocity: velocity,
                         itemCount: widget.segments.length,

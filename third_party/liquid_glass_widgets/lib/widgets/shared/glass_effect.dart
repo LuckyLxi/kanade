@@ -41,8 +41,15 @@ class GlassEffect extends StatefulWidget {
     this.rimThickness = 0.5,
     this.rimSmoothing = 1.5,
     this.clipExpansion = EdgeInsets.zero,
+    this.sampleWithoutBlur = false,
     super.key,
   });
+
+  /// Kanade patch: capture the scope background even with blur 0. Indicators
+  /// always run with blur 0 (AnimatedGlassIndicator forces it) but should
+  /// still refract a scope; synthetic glass like the switch thumb keeps the
+  /// blur gate.
+  final bool sampleWithoutBlur;
 
   /// The child widget to display.
   final Widget child;
@@ -244,9 +251,10 @@ class _GlassEffectState extends State<GlassEffect>
     //     glass (e.g. GlassSwitch thumb). Capturing the background would let the
     //     green track bleed through as a dark/tinted frosted overlay, which
     //     contradicts the intended white glass bloom effect.
+    //  Kanade patch: [sampleWithoutBlur] lifts requirement 3 for indicators.
     final bool shouldCapture = widget.interactionIntensity > 0.01 &&
         _effectiveKey != null &&
-        widget.settings.blur > 0.0;
+        (widget.settings.blur > 0.0 || widget.sampleWithoutBlur);
     if (shouldCapture) {
       if (!_ticker.isActive) {
         _ticker.start();
@@ -572,7 +580,11 @@ class _GlassEffectState extends State<GlassEffect>
     if (widget.quality == GlassQuality.standard) {
       final base = widget.settings;
       effectiveSettings = base.copyWith(
-        thickness: (base.effectiveThickness * 0.4).clamp(0.0, double.infinity),
+        // Kanade patch: an arc lens reads thickness as its bevel width, which
+        // must match the premium path, so leave it unscaled.
+        thickness: base.lensModel.index >= GlassLensModel.circularArc.index
+            ? base.effectiveThickness
+            : (base.effectiveThickness * 0.4).clamp(0.0, double.infinity),
         lightIntensity: (base.effectiveLightIntensity * 0.6).clamp(0.0, 10.0),
         ambientStrength: (base.effectiveAmbientStrength * 0.25).clamp(0.0, 1.0),
         glowIntensity: (base.glowIntensity * 0.50).clamp(0.0, 5.0),
@@ -598,6 +610,7 @@ class _GlassEffectState extends State<GlassEffect>
         backdropLuma: backdropLuma,
         backgroundImage: _backgroundImage,
         backgroundKey: effectiveKey,
+        backdropColor: LiquidGlassScope.backdropColorOf(context),
         devicePixelRatio: View.of(context).devicePixelRatio,
         ambientRim: effectiveAmbientRim,
         baseAlphaMultiplier: widget.baseAlphaMultiplier,
@@ -659,6 +672,7 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
     required this.rimThickness,
     required this.rimSmoothing,
     required this.edgeAbsorption,
+    this.backdropColor,
     this.clipExpansion = EdgeInsets.zero,
     required super.child,
   });
@@ -678,6 +692,7 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
   final double rimThickness;
   final double rimSmoothing;
   final double edgeAbsorption;
+  final Color? backdropColor;
 
   /// Inflation budget matching the parent [AnimatedGlassIndicator._jellyClipExpansion].
   /// The shader drawRect is inflated by this amount so that pixels pushed
@@ -703,6 +718,7 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
       rimThickness: rimThickness,
       rimSmoothing: rimSmoothing,
       edgeAbsorption: edgeAbsorption,
+      backdropColor: backdropColor,
       clipExpansion: clipExpansion,
     );
   }
@@ -728,6 +744,7 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
       ..rimThickness = rimThickness
       ..rimSmoothing = rimSmoothing
       ..edgeAbsorption = edgeAbsorption
+      ..backdropColor = backdropColor
       ..clipExpansion = clipExpansion;
   }
 }
@@ -749,6 +766,7 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     required double rimThickness,
     required double rimSmoothing,
     required double edgeAbsorption,
+    Color? backdropColor,
     EdgeInsets clipExpansion = EdgeInsets.zero,
   })  : _shader = shader,
         _settings = settings,
@@ -765,6 +783,7 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
         _rimThickness = rimThickness,
         _rimSmoothing = rimSmoothing,
         _edgeAbsorption = edgeAbsorption,
+        _backdropColor = backdropColor,
         _clipExpansion = clipExpansion,
         _cachedLightCos = math.cos(settings.lightAngle),
         _cachedLightSin = -math.sin(settings.lightAngle);
@@ -887,6 +906,13 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
   set edgeAbsorption(double value) {
     if (_edgeAbsorption == value) return;
     _edgeAbsorption = value;
+    markNeedsPaint();
+  }
+
+  Color? _backdropColor;
+  set backdropColor(Color? value) {
+    if (_backdropColor == value) return;
+    _backdropColor = value;
     markNeedsPaint();
   }
 
@@ -1021,17 +1047,26 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     final scaleX = matrix[0];
     final scaleY = matrix[5];
 
-    final physicalOrigin = Offset(
-      canvasPhysicalX + (offset.dx * scaleX),
-      canvasPhysicalY + (offset.dy * scaleY),
-    );
+    // Kanade patch: only Impeller gives FlutterFragCoord in device pixels,
+    // where the canvas matrix maps the pill. On Skia it is the local,
+    // pre-transform coordinate, so the pill starts at `offset` unscaled. Using
+    // the matrix there drifted with the jelly Transform and the sampled labels
+    // ghosted beside the real ones while dragging.
+    final deviceCoords = !kIsWeb && GlassEffect._canUseImpeller;
+    final physicalOrigin = deviceCoords
+        ? Offset(
+            canvasPhysicalX + (offset.dx * scaleX),
+            canvasPhysicalY + (offset.dy * scaleY),
+          )
+        : offset;
 
     // Keep uScale from canvas for shape calculations
-    final uScale = Offset(scaleX, scaleY);
+    final uScale = deviceCoords ? Offset(scaleX, scaleY) : const Offset(1, 1);
 
     // Relative Offset Mapping - ALL IN LOGICAL PIXELS
     Offset bgRelativeOffset = Offset.zero;
     Size bgSize = const Size(1, 1);
+    var bgScale = const Offset(1, 1);
 
     if (_backgroundKey != null && _backgroundImage != null) {
       final boundary = _backgroundKey!.currentContext?.findRenderObject()
@@ -1043,6 +1078,18 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
 
         // Keep in LOGICAL pixels (don't multiply by DPR)
         bgRelativeOffset = indGlobalPos - bgGlobalPos;
+
+        // Kanade patch: the jelly Transform stretches the pill on screen.
+        // Sample the capture at that stretched size, or the text under the
+        // lens grows and shrinks with the wobble while dragging.
+        final shown =
+            MatrixUtils.transformRect(getTransformTo(null), Offset.zero & size);
+        final bgShown = MatrixUtils.transformRect(
+            boundary.getTransformTo(null), Offset.zero & boundary.size);
+        bgScale = Offset(
+          shown.width / size.width / (bgShown.width / boundary.size.width),
+          shown.height / size.height / (bgShown.height / boundary.size.height),
+        );
 
         // Image is now captured at pixelRatio: _devicePixelRatio.
         // Divide by DPR to convert physical pixel dimensions back to logical
@@ -1058,6 +1105,15 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
 
     _updateShaderUniforms(
         size, physicalOrigin, uScale, bgRelativeOffset, bgSize);
+    // Kanade patch, slots 37-38: see uBgScale in interactive_indicator.frag.
+    _shader.setFloat(37, bgScale.dx);
+    _shader.setFloat(38, bgScale.dy);
+    // Kanade patch, slots 39-42: see uBackdrop in interactive_indicator.frag.
+    final backdrop = _backdropColor ?? const Color(0x00000000);
+    _shader.setFloat(39, backdrop.r * backdrop.a);
+    _shader.setFloat(40, backdrop.g * backdrop.a);
+    _shader.setFloat(41, backdrop.b * backdrop.a);
+    _shader.setFloat(42, backdrop.a);
 
     // 3. Set Sampler
     final imageToBind = _backgroundImage ?? GlassEffect.dummyImage;
@@ -1157,5 +1213,10 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     // Slot 33: edgeAbsorption — Beer-Lambert meniscus rim darkening [0..1].
     // Passed directly — what the caller sets is what the shader gets.
     _shader.setFloat(index++, _edgeAbsorption.clamp(0.0, 1.0));
+
+    // Kanade patch, slots 34-36: circular-arc lens inputs.
+    _shader.setFloat(index++, _settings.lensModel.index.toDouble());
+    _shader.setFloat(index++, _settings.effectiveRefractionAmount);
+    _shader.setFloat(index++, _settings.effectiveThickness);
   }
 }

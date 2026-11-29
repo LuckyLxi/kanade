@@ -272,6 +272,17 @@ void main() {
     vec3 rgb = saturated * background.a * (1.0 - uGlassColor.a)
              + uGlassColor.rgb * uGlassColor.a;
     float along = dot(surfaceNormal, uLightDirection);
+    // Kanade patch: the premium meniscus band (liquid_glass_render.frag VQ5),
+    // with its height profile rebuilt from the inset. Drawn as black coverage
+    // so it also darkens the live page showing through where nothing was
+    // captured, not only the glass's own alpha.
+    float rimT = 1.0 - min(inset / bevel, 1.0);
+    float rimH = 1.0 - sqrt(max(0.0, 1.0 - rimT * rimT));
+    float meniscus = sqrt(1.0 - sqrt(max(0.0, 1.0 - rimH * rimH)));
+    float absorb = clamp(meniscus * uEdgeAbsorption
+                         * mix(1.4, 0.6, along * 0.5 + 0.5), 0.0, 1.0);
+    rgb *= 1.0 - absorb;
+    alpha += absorb * (1.0 - alpha);
     float primary = pow(max(along, 0.0), 4.0);
     float secondary = pow(max(-along, 0.0), 4.0) * 0.4;
     float core = 1.0 - smoothstep(0.0, 1.0, inset);
@@ -284,6 +295,7 @@ void main() {
     float across = pow(max(1.0 - along * along, 0.0), 1.75);
     float shade = uRimShade * 0.314 * mix(uRimShadeEnds, 1.0, across);
     rgb = max(rgb - vec3(shade * hairline * alpha), 0.0);
+    alpha += shade * hairline * (1.0 - alpha);
     float innerLight = uRimLight * (primary + secondary)
                      * (0.175 * exp(-inset / 0.667)
                      + 0.035 * exp(-inset / 2.667)) * (1.0 - hairline);

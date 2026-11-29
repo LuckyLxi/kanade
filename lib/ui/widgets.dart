@@ -62,9 +62,23 @@ class Cover extends StatefulWidget {
   State<Cover> createState() => _CoverState();
 }
 
-class _CoverState extends State<Cover> {
+class _CoverState extends State<Cover> with SingleTickerProviderStateMixin {
   String? _displayedUrl;
   String? _previousUrl;
+
+  // 淡入用图片自己的透明度画，不开离屏图层：列表里十几张封面同时到时，每张一层很费
+  late final _fade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    value: 1,
+  );
+  late final _opacity = CurvedAnimation(parent: _fade, curve: Curves.easeOut);
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(Cover oldWidget) {
@@ -108,6 +122,7 @@ class _CoverState extends State<Cover> {
       width: size,
       height: size,
       fit: BoxFit.cover,
+      opacity: retained ? null : _opacity,
       // 网络加载完才淡入；内存缓存里同步拿到的直接显示，滚回来不会再闪一次
       frameBuilder: (_, child, frame, sync) {
         if (retained) return child;
@@ -117,21 +132,23 @@ class _CoverState extends State<Cover> {
             (_) => releasePrevious(),
           );
         }
-        if (sync) return child;
-        final image = AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOut,
-          onEnd: showPrevious && frame != null ? releasePrevious : null,
-          child: child,
-        );
-        if (showPrevious) return image;
+        if (sync) {
+          _fade.value = 1;
+          return child;
+        }
+        if (frame == null) {
+          _fade.value = 0;
+        } else if (_fade.value == 0 && !_fade.isAnimating) {
+          final fading = _fade.forward();
+          if (showPrevious) fading.then((_) => releasePrevious());
+        }
+        if (showPrevious) return child;
         if (preview != null) {
-          return Stack(fit: StackFit.passthrough, children: [preview, image]);
+          return Stack(fit: StackFit.passthrough, children: [preview, child]);
         }
         return ColoredBox(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: image,
+          child: child,
         );
       },
       errorBuilder: (_, _, _) {

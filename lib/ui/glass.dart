@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
@@ -81,7 +84,7 @@ abstract final class KanadeGlass {
 
   /// 导航栏里滑动的那颗透镜。栏本身已经是玻璃，里面别再放玻璃控件。
   static const indicatorSettings = LiquidGlassSettings(
-    thickness: 30,
+    thickness: 36,
     blur: 0,
     refractiveIndex: 1.15,
     lensModel: GlassLensModel.circularArcWithDepth,
@@ -126,6 +129,218 @@ abstract final class KanadeGlass {
     theme: GlassThemeData.simple(quality: GlassQuality.standard),
     child: child,
   );
+}
+
+/// 告诉下面的 [TransitionGlass] 还有一段页面转场在跑（标签页之间的滑动）。
+class GlassTransitionScope extends InheritedWidget {
+  const GlassTransitionScope({
+    super.key,
+    required this.animation,
+    required super.child,
+  });
+
+  final Animation<double> animation;
+
+  static Animation<double>? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<GlassTransitionScope>()
+      ?.animation;
+
+  @override
+  bool updateShouldNotify(GlassTransitionScope oldWidget) =>
+      animation != oldWidget.animation;
+}
+
+/// 页面底色上的玻璃控件：切标签、进出二级页（含右滑返回）时拍成一张图，转场里只贴图，
+/// 不再每帧读背后的画面重算玻璃。图里垫着页面底色，和实时画的一样。
+/// 转场停了导航栏、播放条往往还在弹，等所有动画停下再换回实时；手指一按到玻璃就立刻换回。
+class TransitionGlass extends StatefulWidget {
+  const TransitionGlass({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<TransitionGlass> createState() => _TransitionGlassState();
+}
+
+class _TransitionGlassState extends State<TransitionGlass> {
+  final _snapshot = SnapshotController();
+  var _watched = <Animation<double>>[];
+  var _waitingForIdle = false;
+  final _idleWait = Stopwatch();
+
+  /// 播放跳动条、加载圈这类循环动画会一直排着下一帧，等不到全停，过了这么久就不等了
+  static const _maxIdleWait = Duration(seconds: 1);
+
+  bool get _transitioning => _watched.any((a) => a.isAnimating);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 主题变了，图要重拍
+    _snapshot.clear();
+    final route = ModalRoute.of(context);
+    final watched = [
+      ?route?.animation,
+      ?route?.secondaryAnimation,
+      ?GlassTransitionScope.maybeOf(context),
+    ];
+    if (listEquals(watched, _watched)) return;
+    _unwatch();
+    _watched = watched;
+    for (final a in watched) {
+      a.addStatusListener(_onStatus);
+    }
+    _onStatus(AnimationStatus.completed);
+  }
+
+  @override
+  void didUpdateWidget(TransitionGlass oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _snapshot.clear();
+  }
+
+  void _unwatch() {
+    for (final a in _watched) {
+      a.removeStatusListener(_onStatus);
+    }
+  }
+
+  void _onStatus(AnimationStatus _) {
+    if (_transitioning) {
+      if (!_snapshot.allowSnapshotting) _snapshot.clear();
+      _snapshot.allowSnapshotting = true;
+    } else if (_snapshot.allowSnapshotting) {
+      _idleWait
+        ..reset()
+        ..start();
+      _waitForIdle();
+    }
+  }
+
+  /// 每帧画完看一眼：还有动画在跑（下一帧已经排上了）就再等一帧。
+  void _waitForIdle() {
+    if (_waitingForIdle) return;
+    _waitingForIdle = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _waitingForIdle = false;
+      if (!mounted || _transitioning || !_snapshot.allowSnapshotting) return;
+      if (SchedulerBinding.instance.transientCallbackCount > 0 &&
+          _idleWait.elapsed < _maxIdleWait) {
+        _waitForIdle();
+      } else {
+        _snapshot.allowSnapshotting = false;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _unwatch();
+    _snapshot.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (_) {
+      if (!_transitioning) _snapshot.allowSnapshotting = false;
+    },
+    // 玻璃的边会画出布局框两个像素，四周多拍一圈，否则图里的边被切掉
+    child: _Outset(
+      margin: 2,
+      child: GlassSnapshot(
+        controller: _snapshot,
+        child: ColoredBox(
+          color: Theme.of(context).colorScheme.surface,
+          child: Padding(padding: const EdgeInsets.all(2), child: widget.child),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 子组件比自己四周各大 [margin]，自己的大小和位置照旧按去掉这圈算。
+class _Outset extends SingleChildRenderObjectWidget {
+  const _Outset({required this.margin, super.child});
+
+  final double margin;
+
+  @override
+  _RenderOutset createRenderObject(BuildContext context) =>
+      _RenderOutset(margin);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderOutset renderObject) {
+    renderObject.margin = margin;
+  }
+}
+
+class _RenderOutset extends RenderShiftedBox {
+  _RenderOutset(this._margin) : super(null);
+
+  double _margin;
+  set margin(double value) {
+    if (value == _margin) return;
+    _margin = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _inflate(BoxConstraints c) {
+    final m2 = _margin * 2;
+    return BoxConstraints(
+      minWidth: c.minWidth + m2,
+      maxWidth: c.maxWidth + m2,
+      minHeight: c.minHeight + m2,
+      maxHeight: c.maxHeight + m2,
+    );
+  }
+
+  Size _deflate(BoxConstraints c, Size childSize) {
+    final m2 = _margin * 2;
+    return c.constrain(Size(childSize.width - m2, childSize.height - m2));
+  }
+
+  double _intrinsic(double childExtent) =>
+      (childExtent - _margin * 2).clamp(0.0, double.infinity);
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      _intrinsic(super.computeMinIntrinsicWidth(height + _margin * 2));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _intrinsic(super.computeMaxIntrinsicWidth(height + _margin * 2));
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _intrinsic(super.computeMinIntrinsicHeight(width + _margin * 2));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _intrinsic(super.computeMaxIntrinsicHeight(width + _margin * 2));
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) =>
+      _deflate(constraints, child!.getDryLayout(_inflate(constraints)));
+
+  @override
+  double? computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final childBaseline = child!.getDryBaseline(
+      _inflate(constraints),
+      baseline,
+    );
+    return childBaseline == null ? null : childBaseline - _margin;
+  }
+
+  @override
+  void performLayout() {
+    child!.layout(_inflate(constraints), parentUsesSize: true);
+    (child!.parentData! as BoxParentData).offset = Offset(-_margin, -_margin);
+    size = _deflate(constraints, child!.size);
+  }
 }
 
 /// 详情页（歌单、专辑）：不要顶栏，左上角浮一颗玻璃返回钮，内容从它下面滚过。
