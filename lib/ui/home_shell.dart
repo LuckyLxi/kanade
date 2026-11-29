@@ -22,7 +22,7 @@ import 'mine_page.dart';
 import 'mini_player.dart';
 import 'overlay_layout_state.dart';
 import 'player_route.dart';
-import 'search_page.dart';
+import 'search/search_page.dart';
 import 'session_ended_dialog.dart';
 import 'song_list_page.dart';
 import 'toast.dart';

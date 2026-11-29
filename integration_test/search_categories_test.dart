@@ -12,7 +12,7 @@ import 'package:kanade/src/rust/api/music.dart' as api;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/mv_page.dart';
-import 'package:kanade/ui/search_page.dart';
+import 'package:kanade/ui/search/search_page.dart';
 import 'package:kanade/ui/sliding_segments.dart';
 import 'package:window_manager/window_manager.dart';
 
