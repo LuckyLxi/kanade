@@ -34,6 +34,16 @@ typedef ListData = ({
   MyPlaylist? owned,
 });
 
+const _playlistKey = 'playlist:';
+
+/// [route] 是 [SongListPage.playlist] 打开的歌单页时返回歌单 id。
+String? playlistId(Route<dynamic>? route) {
+  final name = route?.settings.name;
+  return name != null && name.startsWith(_playlistKey)
+      ? name.substring(_playlistKey.length)
+      : null;
+}
+
 /// 歌单详情 / 榜单详情共用的页面。
 class SongListPage extends StatelessWidget {
   const SongListPage({
@@ -58,7 +68,7 @@ class SongListPage extends StatelessWidget {
   final bool downloadable;
 
   static Route<void> playlist(String id, String title) => keyedPage(
-    'playlist:$id',
+    '$_playlistKey$id',
     (context) => SongListPage(
       title: title,
       searchable: true,

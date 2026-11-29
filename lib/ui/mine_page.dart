@@ -461,29 +461,24 @@ class _LoggedInState extends State<_LoggedIn> {
           ),
         ),
         AsyncView<_Playlists>(
-          // 改名、删除、加删歌之后重新加载
-          key: ValueKey(playlistsVersion),
+          // 改名、删除、加删歌之后重新加载，拉到之前留着旧列表
+          reloadKey: playlistsVersion,
           load: () => _loadPlaylists(context.read<LibraryController>()),
           builder: (context, data) {
             final (all, own) = data;
             final lists = all
                 .where((p) => _isCreated(p) != _collected)
                 .toList();
-            if (lists.isEmpty) {
-              return Padding(
-                padding: const EdgeInsets.all(32),
-                child: Center(
-                  child: Text(
-                    l.noPlaylists,
-                    style: TextStyle(color: scheme.onSurfaceVariant),
-                  ),
-                ),
-              );
-            }
+            // 列表空了也留着 AnimatedRows，删掉最后一个、建第一个时照样有动画
             return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final p in lists)
-                  ListTile(
+                // 切换创建/收藏时换一列新的，不做增删动画
+                AnimatedRows<PlaylistBrief>(
+                  key: ValueKey(_collected),
+                  items: lists,
+                  keyOf: (p) => p.id,
+                  itemBuilder: (context, p) => ListTile(
                     leading: Cover(p.coverUrl, size: 52, radius: 12),
                     title: Text(
                       p.title,
@@ -520,6 +515,30 @@ class _LoggedInState extends State<_LoggedIn> {
                         ? () => showPlaylistActions(context, own[p.id]!)
                         : null,
                   ),
+                ),
+                // 和行的增删一起展开收起，布局不跳
+                AnimatedSwitcher(
+                  key: ValueKey(('empty', _collected)),
+                  duration: AnimatedRows.duration,
+                  switchInCurve: AnimatedRows.curve,
+                  switchOutCurve: AnimatedRows.curve,
+                  transitionBuilder: (child, animation) => SizeTransition(
+                    sizeFactor: animation,
+                    alignment: Alignment.topCenter,
+                    child: FadeTransition(opacity: animation, child: child),
+                  ),
+                  child: lists.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(32),
+                          child: Center(
+                            child: Text(
+                              l.noPlaylists,
+                              style: TextStyle(color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
               ],
             );
           },

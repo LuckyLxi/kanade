@@ -91,21 +91,42 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     if (i == _tab) {
       _keys[i].currentState?.popUntil((r) => r.isFirst);
     } else {
-      setState(() => _tab = i);
+      _switchTo(i);
     }
   }
 
-  /// 侧栏点开的歌单，用来判断是不是又点了正在看的那个。
-  (String, Route<void>)? _sidebarPlaylist;
+  void _switchTo(int i) {
+    if (i == _tab) return;
+    if (_reset.remove(i)) _depths[i].closeAll();
+    setState(() => _tab = i);
+  }
+
+  /// 每个标签里从侧栏打开的歌单页。
+  final _sidebarRoutes = List<Route<dynamic>?>.filled(3, null);
+
+  /// 从侧栏打开的歌单还在最上面时点了标签，被切走的标签下次回来时是首页。
+  final _reset = <int>{};
+
+  void _selectFromSidebar(int i) {
+    final top = _depths[_tab].top;
+    if (i != _tab && top != null && top == _sidebarRoutes[_tab]) {
+      _reset.add(_tab);
+    }
+    _select(i);
+  }
 
   /// 侧栏点歌单：替换掉当前标签里已经打开的页面，不往上叠，返回时直接回到发现/搜索/我的。
   void _openSidebarPlaylist(PlaylistBrief p) {
     final nav = _keys[_tab].currentState;
     if (nav == null) return;
-    final open = _sidebarPlaylist;
-    if (open != null && open.$1 == p.id && open.$2.isCurrent) return;
+    final depth = _depths[_tab];
+    // 首页上面只有这一页时已经是侧栏要的样子，不重开，当成侧栏打开的
+    if (depth.depth == 2 && playlistId(depth.top) == p.id) {
+      _sidebarRoutes[_tab] = depth.top;
+      return;
+    }
     final route = SongListPage.playlist(p.id, p.title);
-    _sidebarPlaylist = (p.id, route);
+    _sidebarRoutes[_tab] = route;
     nav.pushAndRemoveUntil(route, (r) => r.isFirst);
   }
 
@@ -223,8 +244,8 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
   static const _downloadsChannel = MethodChannel('kanade/downloads');
 
   void _openDownloads() {
+    _switchTo(2);
     _keys[2].currentState?.push(DownloadsPage.route());
-    if (_tab != 2) setState(() => _tab = 2);
   }
 
   /// 登录凭证失效被自动退出时，说明原因并提供重新登录的入口。
@@ -239,7 +260,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     if (!await showSessionEndedDialog(context, reason) || !mounted) return;
     // 「我的」页未登录时就是登录方式列表
     _keys[2].currentState?.popUntil((r) => r.isFirst);
-    if (_tab != 2) setState(() => _tab = 2);
+    _switchTo(2);
   }
 
   void _reportPlayerVisibility() {
@@ -496,7 +517,8 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                             child: DesktopSidebar(
                               destinations: destinations,
                               selected: _tab,
-                              onSelect: _select,
+                              onSelect: _selectFromSidebar,
+                              openPlaylist: playlistId(_depths[_tab].top),
                               onOpenPlaylist: _openSidebarPlaylist,
                             ),
                           ),
@@ -1000,23 +1022,40 @@ class _DepthObserver extends NavigatorObserver {
   _DepthObserver(this.onChanged);
 
   final VoidCallback onChanged;
-  int depth = 0;
+  final _routes = <Route<dynamic>>[];
+
+  int get depth => _routes.length;
+  Route<dynamic>? get top => _routes.lastOrNull;
+
+  /// 不带动画地关掉首页以上的页面，只在这个标签看不见时用。
+  void closeAll() {
+    for (final r in _routes.skip(1).toList().reversed) {
+      r.navigator?.removeRoute(r);
+    }
+  }
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    depth++;
+    _routes.add(route);
     onChanged();
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    depth--;
+    _routes.remove(route);
     onChanged();
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    depth--;
+    _routes.remove(route);
+    onChanged();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    final i = _routes.indexOf(oldRoute!);
+    if (i >= 0) _routes[i] = newRoute!;
     onChanged();
   }
 }

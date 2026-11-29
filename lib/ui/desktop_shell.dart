@@ -29,6 +29,7 @@ class DesktopSidebar extends StatelessWidget {
     required this.destinations,
     required this.selected,
     required this.onSelect,
+    this.openPlaylist,
     required this.onOpenPlaylist,
   });
 
@@ -37,16 +38,104 @@ class DesktopSidebar extends StatelessWidget {
   final List<(IconData, IconData, String)> destinations;
   final int selected;
   final ValueChanged<int> onSelect;
+
+  /// 当前标签页最上面打开的歌单。它在侧栏里时选中底色落在它上面，三个标签都不亮。
+  final String? openPlaylist;
   final void Function(PlaylistBrief) onOpenPlaylist;
+
+  @override
+  Widget build(BuildContext context) {
+    final user = context.select<AuthController, UserInfo?>((a) => a.user);
+    final playlistsVersion = context.select<LibraryController, int>(
+      (c) => c.playlistsVersion,
+    );
+    // 换账号时整个重建，歌单和滚动位置从头来
+    return _Sidebar(
+      key: ValueKey(user?.uin),
+      sidebar: this,
+      loggedIn: user != null,
+      playlistsVersion: playlistsVersion,
+    );
+  }
+}
+
+class _Sidebar extends StatefulWidget {
+  const _Sidebar({
+    super.key,
+    required this.sidebar,
+    required this.loggedIn,
+    required this.playlistsVersion,
+  });
+
+  final DesktopSidebar sidebar;
+  final bool loggedIn;
+  final int playlistsVersion;
+
+  @override
+  State<_Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<_Sidebar> {
+  /// 歌单改动后重新拉取，拉到之前留着旧的，增删的行再动画进出。
+  List<PlaylistBrief>? _lists;
+  int _request = 0;
+  bool _onPlaylist = false;
+
+  /// 选中底色已经完全淡出。
+  bool _navGone = false;
+  final _scroll = SmoothScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.loggedIn) _load();
+  }
+
+  @override
+  void didUpdateWidget(_Sidebar old) {
+    super.didUpdateWidget(old);
+    if (widget.loggedIn && old.playlistsVersion != widget.playlistsVersion) {
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _load() {
+    final request = ++_request;
+    // 侧栏只是快捷入口，加载失败就保持原样，完整列表在“我的”里
+    unawaited(
+      api.getUserPlaylists().then<void>((lists) {
+        if (mounted && request == _request) setState(() => _lists = lists);
+      }, onError: (_) {}),
+    );
+  }
+
+  /// 右键：自建歌单（“我喜欢”除外）可以改名、删除。
+  Future<void> _showActions(PlaylistBrief p) async {
+    final own = await context.read<LibraryController>().ownPlaylist(p.id);
+    if (mounted && canEditPlaylist(own)) {
+      await showPlaylistActions(context, own!);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    final user = context.select<AuthController, UserInfo?>((a) => a.user);
-    final playlistsVersion = context.select<LibraryController, int>(
-      (c) => c.playlistsVersion,
-    );
+    final s = widget.sidebar;
+    final lists = _lists;
+    final open = s.openPlaylist;
+    final onPlaylist =
+        open != null && (lists?.any((p) => p.id == open) ?? false);
+    _onPlaylist = onPlaylist;
+    // 底色完全淡出后换标签不滑，直接在新位置淡入；还没淡完就照常滑过去
+    final slide = !_navGone;
+    if (!onPlaylist) _navGone = false;
     return Material(
       color: scheme.surfaceContainer,
       borderRadius: BorderRadius.circular(20),
@@ -60,34 +149,40 @@ class DesktopSidebar extends StatelessWidget {
               children: [
                 // 选中的底色是单独一块，切换时从原来的按钮上下滑到新按钮
                 AnimatedPositioned(
-                  duration: _NavItem.motion,
+                  duration: slide ? _NavItem.motion : Duration.zero,
                   curve: Curves.easeOutCubic,
                   left: 0,
                   right: 0,
-                  top: selected * (_NavItem.height + _NavItem.gap),
+                  top: s.selected * (_NavItem.height + _NavItem.gap),
                   height: _NavItem.height,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(12),
+                  child: AnimatedOpacity(
+                    opacity: onPlaylist ? 0 : 1,
+                    duration: _NavItem.motion,
+                    curve: Curves.easeOutCubic,
+                    onEnd: () => _navGone = _onPlaylist,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
                 ),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final (i, d) in destinations.indexed)
+                    for (final (i, d) in s.destinations.indexed)
                       _NavItem(
-                        icon: i == selected ? d.$2 : d.$1,
+                        icon: !onPlaylist && i == s.selected ? d.$2 : d.$1,
                         label: d.$3,
-                        selected: i == selected,
-                        onTap: () => onSelect(i),
+                        selected: !onPlaylist && i == s.selected,
+                        onTap: () => s.onSelect(i),
                       ),
                   ],
                 ),
               ],
             ),
-            if (user != null) ...[
+            if (widget.loggedIn) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(
                   vertical: 10,
@@ -107,10 +202,21 @@ class DesktopSidebar extends StatelessWidget {
                 ),
               ),
               Expanded(
-                // 换账号、歌单被改动后重新拉取
-                child: _SidebarPlaylists(
-                  key: ValueKey((user.uin, playlistsVersion)),
-                  onOpen: onOpenPlaylist,
+                child: CustomScrollView(
+                  controller: _scroll,
+                  slivers: [
+                    if (lists != null)
+                      AnimatedRows<PlaylistBrief>.sliver(
+                        items: lists,
+                        keyOf: (p) => p.id,
+                        itemBuilder: (context, p) => _SidebarPlaylist(
+                          p,
+                          selected: p.id == open,
+                          onTap: () => s.onOpenPlaylist(p),
+                          onSecondaryTap: () => _showActions(p),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -187,84 +293,81 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-class _SidebarPlaylists extends StatefulWidget {
-  const _SidebarPlaylists({super.key, required this.onOpen});
+class _SidebarPlaylist extends StatelessWidget {
+  const _SidebarPlaylist(
+    this.p, {
+    required this.selected,
+    required this.onTap,
+    required this.onSecondaryTap,
+  });
 
-  final void Function(PlaylistBrief) onOpen;
-
-  @override
-  State<_SidebarPlaylists> createState() => _SidebarPlaylistsState();
-}
-
-class _SidebarPlaylistsState extends State<_SidebarPlaylists> {
-  late final Future<List<PlaylistBrief>> _lists = api.getUserPlaylists();
-  final _scroll = SmoothScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  /// 右键：自建歌单（“我喜欢”除外）可以改名、删除。
-  Future<void> _showActions(PlaylistBrief p) async {
-    final own = await context.read<LibraryController>().ownPlaylist(p.id);
-    if (mounted && canEditPlaylist(own)) {
-      await showPlaylistActions(context, own!);
-    }
-  }
+  final PlaylistBrief p;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onSecondaryTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return FutureBuilder<List<PlaylistBrief>>(
-      future: _lists,
-      // 侧栏只是快捷入口，加载失败就留空，完整列表在“我的”里
-      builder: (context, snap) => ListView(
-        controller: _scroll,
-        padding: EdgeInsets.zero,
-        children: [
-          for (final p in snap.data ?? const <PlaylistBrief>[])
-            InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => widget.onOpen(p),
-              onSecondaryTap: () => _showActions(p),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  children: [
-                    Cover(p.coverUrl, size: 36, radius: 8),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            p.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+    // 选中时和上面的标签一样白底黑字，底色淡入淡出
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: selected ? 1 : 0),
+      duration: _NavItem.motion,
+      curve: Curves.easeOutCubic,
+      builder: (context, t, _) => Material(
+        color: scheme.secondaryContainer.withValues(alpha: t),
+        borderRadius: BorderRadius.circular(12),
+        animationDuration: Duration.zero,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          onSecondaryTap: onSecondaryTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              children: [
+                Cover(p.coverUrl, size: 36, radius: 8),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        p.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color.lerp(
+                            scheme.onSurface,
+                            scheme.onSecondaryContainer,
+                            t,
+                          ),
+                        ),
+                      ),
+                      if (p.songCount > 0)
+                        Text(
+                          l.songCount(p.songCount),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color.lerp(
+                              scheme.onSurfaceVariant,
+                              scheme.onSecondaryContainer.withValues(
+                                alpha: 0.7,
+                              ),
+                              t,
                             ),
                           ),
-                          if (p.songCount > 0)
-                            Text(
-                              l.songCount(p.songCount),
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
+                        ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     );
   }

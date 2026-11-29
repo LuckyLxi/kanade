@@ -166,10 +166,18 @@ class _CoverState extends State<Cover> {
 
 /// 带加载 / 出错重试的 FutureBuilder。
 class AsyncView<T> extends StatefulWidget {
-  const AsyncView({super.key, required this.load, required this.builder});
+  const AsyncView({
+    super.key,
+    required this.load,
+    required this.builder,
+    this.reloadKey,
+  });
 
   final Future<T> Function() load;
   final Widget Function(BuildContext, T) builder;
+
+  /// 变了就重新加载，加载完之前继续显示旧内容。
+  final Object? reloadKey;
 
   @override
   State<AsyncView<T>> createState() => _AsyncViewState<T>();
@@ -180,6 +188,13 @@ class _AsyncViewState<T> extends State<AsyncView<T>> {
 
   /// 加载动画出现过（等了超过 [PageLoading.delay]）才让内容淡入，很快加载完的直接显示。
   final _since = Stopwatch()..start();
+
+  @override
+  void didUpdateWidget(AsyncView<T> old) {
+    super.didUpdateWidget(old);
+    // FutureBuilder 换了 future 会留着上一次的数据
+    if (old.reloadKey != widget.reloadKey) _future = widget.load();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -334,6 +349,187 @@ class _FadeInState extends State<_FadeIn> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) =>
       FadeTransition(opacity: _c, child: widget.child);
+}
+
+/// 竖排的一列行：新增的行展开淡入，少了的行淡出收起，其他行原地更新。第一次显示不做动画。
+/// 默认是整列一起构建的 Column，只适合行数不多、外面已经有滚动列表的地方；
+/// 行多时用 [AnimatedRows.sliver]，只构建看得见的行。key 重复的行只留第一行。
+class AnimatedRows<T> extends StatefulWidget {
+  const AnimatedRows({
+    super.key,
+    required this.items,
+    required this.keyOf,
+    required this.itemBuilder,
+  }) : sliver = false;
+
+  const AnimatedRows.sliver({
+    super.key,
+    required this.items,
+    required this.keyOf,
+    required this.itemBuilder,
+  }) : sliver = true;
+
+  static const duration = Duration(milliseconds: 280);
+  static const curve = Curves.easeInOutCubic;
+
+  final bool sliver;
+  final List<T> items;
+  final Object Function(T item) keyOf;
+  final Widget Function(BuildContext context, T item) itemBuilder;
+
+  @override
+  State<AnimatedRows<T>> createState() => _AnimatedRowsState<T>();
+}
+
+class _AnimatedRow<T> {
+  _AnimatedRow(this.key, this.item);
+
+  final Object key;
+  T item;
+
+  /// 正在移出时冻结的旧行。
+  Widget? leaving;
+  AnimationController? controller;
+  CurvedAnimation? animation;
+
+  void stop() {
+    animation?.dispose();
+    controller?.dispose();
+    animation = null;
+    controller = null;
+  }
+}
+
+class _AnimatedRowsState<T> extends State<AnimatedRows<T>>
+    with TickerProviderStateMixin {
+  late var _rows = () {
+    final seen = <Object>{};
+    return [
+      for (final t in widget.items)
+        if (seen.add(widget.keyOf(t))) _AnimatedRow(widget.keyOf(t), t),
+    ];
+  }();
+
+  @override
+  void didUpdateWidget(AnimatedRows<T> old) {
+    super.didUpdateWidget(old);
+    final items = widget.items;
+    final keys = [for (final t in items) widget.keyOf(t)];
+    final keySet = keys.toSet();
+    final byKey = {for (final r in _rows) r.key: r};
+    final next = <_AnimatedRow<T>>[];
+    final placed = <Object>{};
+    var j = 0;
+    void place(int i) {
+      final r = byKey[keys[i]];
+      if (r == null) {
+        final added = _AnimatedRow(keys[i], items[i]);
+        _show(added);
+        next.add(added);
+      } else {
+        r.item = items[i];
+        // 移出途中又加回来了，从当前位置展开回去
+        if (r.leaving != null) {
+          r.leaving = null;
+          _show(r);
+        }
+        next.add(r);
+      }
+      placed.add(keys[i]);
+    }
+
+    // 按新列表的顺序排，正在移出的行留在原来的位置
+    for (final r in _rows) {
+      if (!keySet.contains(r.key)) {
+        if (r.leaving == null) _leave(r, old);
+        next.add(r);
+        continue;
+      }
+      if (placed.contains(r.key)) continue;
+      while (keys[j] != r.key) {
+        if (!placed.contains(keys[j])) place(j);
+        j++;
+      }
+      place(j++);
+    }
+    for (; j < keys.length; j++) {
+      if (!placed.contains(keys[j])) place(j);
+    }
+    _rows = next;
+  }
+
+  AnimationController _controller(_AnimatedRow<T> r, double from) {
+    final c =
+        r.controller ??
+        AnimationController(
+          vsync: this,
+          duration: AnimatedRows.duration,
+          value: from,
+        );
+    r.controller = c;
+    r.animation ??= CurvedAnimation(parent: c, curve: AnimatedRows.curve);
+    return c;
+  }
+
+  void _show(_AnimatedRow<T> r) {
+    final c = _controller(r, 0);
+    c.forward().whenComplete(() {
+      if (mounted && r.controller == c) setState(r.stop);
+    });
+  }
+
+  void _leave(_AnimatedRow<T> r, AnimatedRows<T> old) {
+    r.leaving = old.itemBuilder(context, r.item);
+    _controller(r, 1).reverse().whenComplete(() {
+      if (!mounted || !_rows.contains(r)) return;
+      setState(() => _rows.remove(r));
+      r.stop();
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final r in _rows) {
+      r.stop();
+    }
+    super.dispose();
+  }
+
+  // 动画前后包的层不变，行不会因为结构变了被重建
+  Widget _row(BuildContext context, _AnimatedRow<T> r) => KeyedSubtree(
+    key: ValueKey(r.key),
+    child: IgnorePointer(
+      ignoring: r.leaving != null,
+      child: SizeTransition(
+        sizeFactor: r.animation ?? kAlwaysCompleteAnimation,
+        alignment: Alignment.topCenter,
+        child: FadeTransition(
+          opacity: r.animation ?? kAlwaysCompleteAnimation,
+          child: r.leaving ?? widget.itemBuilder(context, r.item),
+        ),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.sliver) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (final r in _rows) _row(context, r)],
+      );
+    }
+    final rows = _rows;
+    final index = {for (final (i, r) in rows.indexed) r.key: i};
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, i) => _row(context, rows[i]),
+        childCount: rows.length,
+        // 增删、换顺序后按 key 找回原来的行
+        findChildIndexCallback: (key) => index[(key as ValueKey<Object>).value],
+      ),
+    );
+  }
 }
 
 /// 页面里的区块标题，右侧可选一个“全部”。
