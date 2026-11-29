@@ -10,7 +10,7 @@ import 'package:kanade/src/rust/api/music.dart' as api;
 import 'package:kanade/ui/foryou_settings_page.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
-import 'package:kanade/ui/settings_page.dart';
+import 'package:kanade/ui/settings/settings_page.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';

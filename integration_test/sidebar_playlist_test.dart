@@ -10,7 +10,7 @@ import 'package:kanade/ui/desktop_shell.dart';
 import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
-import 'package:kanade/ui/settings_page.dart';
+import 'package:kanade/ui/settings/settings_page.dart';
 import 'package:kanade/ui/song_list_page.dart';
 import 'package:window_manager/window_manager.dart';
 
