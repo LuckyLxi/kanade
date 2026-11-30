@@ -109,24 +109,44 @@ class GlassDropdownState<T> extends State<GlassDropdown<T>>
   T? _picked;
   bool _hasPicked = false;
 
-  /// 玻璃淡出：把着色、厚度、光照、折射、亮边暗边和阴影一起压到 0，只剩背后的页面。
+  /// 玻璃淡出：把着色、厚度、光照、折射、亮边暗边、压暗和阴影一起压到 0，只剩背后的页面。
   /// 不用 visibility：它在 Windows 上靠外面套一层 Opacity，第一次用要现编 shader，实测卡 100ms。
   /// 这些都只是 shader 的参数，不会多出新的变体。blur 不动，它一变绘制方式就变；
   /// 按钮背后是纯色的卡片，模糊了也看不出来。
+  /// iOS 透镜（paraxial）的厚度不能压：边上那圈细线按厚度量宽度，厚度一小它就铺满整个斜面，
+  /// 斜面上的模糊和底色一下子没了，看着是闪一下。这种透镜改把折射率压到 1。
   static LiquidGlassSettings dissolve(LiquidGlassSettings s, double t) {
     if (t == 0) return s;
     final k = 1 - t;
+    final paraxial = s.lensModel == GlassLensModel.paraxial;
     return s.copyWith(
       glassColor: s.glassColor.withValues(alpha: s.glassColor.a * k),
-      thickness: s.thickness * k,
+      thickness: paraxial ? s.thickness : s.thickness * k,
+      refractiveIndex: paraxial
+          ? lerpDouble(s.refractiveIndex, 1, t)
+          : s.refractiveIndex,
       lightIntensity: s.lightIntensity * k,
       refractionAmount: s.refractionAmount * k,
       fresnelStrength: s.fresnelStrength * k,
       edgeAbsorption: s.edgeAbsorption * k,
       rimLight: s.rimLight * k,
       rimShade: s.rimShade * k,
+      ambientRim: s.ambientRim * k,
+      bodyShade: s.bodyShade * k,
       saturation: lerpDouble(s.saturation, 1, t),
       shadowElevation: s.shadowElevation * k,
+      shadow: s.shadow == null
+          ? null
+          : [
+              for (final b in s.shadow!)
+                BoxShadow(
+                  color: b.color.withValues(alpha: b.color.a * k),
+                  offset: b.offset,
+                  blurRadius: b.blurRadius,
+                  spreadRadius: b.spreadRadius,
+                  blurStyle: b.blurStyle,
+                ),
+            ],
     );
   }
 
@@ -210,10 +230,12 @@ class GlassDropdownState<T> extends State<GlassDropdown<T>>
 
   Future<void> _close() async {
     if (!_expanded) return;
-    _expanded = false;
     // 选完以后按钮上的字变了，收回到新的宽度
     final chip = _measureChip();
-    if (chip != null) setState(() => _chip = chip);
+    setState(() {
+      _expanded = false;
+      if (chip != null) _chip = chip;
+    });
     // 遮罩一撤页面就能滚了
     _watchScroll();
     final shrink = _c.animateBackWith(
@@ -244,15 +266,21 @@ class GlassDropdownState<T> extends State<GlassDropdown<T>>
 
   @override
   Widget build(BuildContext context) {
-    return OverlayPortal(
-      overlayLocation: OverlayChildLocation.rootOverlay,
-      controller: _portal,
-      overlayChildBuilder: _buildMenu,
-      // 展开期间按钮本体让给菜单，原位置留空。玻璃淡出时也不露出来：
-      // 它在玻璃背后会被截进模糊里；玻璃里那份字和它在同一个位置，淡完直接换回来
-      child: Opacity(
-        opacity: _portal.isShowing ? 0 : 1,
-        child: KeyedSubtree(key: _chipKey, child: widget.child),
+    // 菜单开着时返回键只关菜单。菜单在 root overlay 里不跟页面走，页面一退就直接拿掉
+    return PopScope(
+      canPop: !_expanded,
+      onPopInvokedWithResult: (didPop, _) =>
+          didPop ? _hide() : unawaited(_close()),
+      child: OverlayPortal(
+        overlayLocation: OverlayChildLocation.rootOverlay,
+        controller: _portal,
+        overlayChildBuilder: _buildMenu,
+        // 展开期间按钮本体让给菜单，原位置留空。玻璃淡出时也不露出来：
+        // 它在玻璃背后会被截进模糊里；玻璃里那份字和它在同一个位置，淡完直接换回来
+        child: Opacity(
+          opacity: _portal.isShowing ? 0 : 1,
+          child: KeyedSubtree(key: _chipKey, child: widget.child),
+        ),
       ),
     );
   }
@@ -264,13 +292,17 @@ class GlassDropdownState<T> extends State<GlassDropdown<T>>
     final count = widget.values.length;
     final T selected = _hasPicked ? _picked as T : widget.selected;
     final selectedIndex = widget.values.indexOf(selected);
+    // 安卓上和导航栏同一种玻璃，只是模糊重一些，背后的字不跟选项抢
+    final premium = KanadeGlass.navigationQuality == GlassQuality.premium;
     final settings =
         KanadeGlass.surfaceSettings(
           context,
           quality: KanadeGlass.navigationQuality,
         ).copyWith(
           blur: GlassDropdown._blur,
-          glassColor: scheme.surfaceContainerHigh.withValues(alpha: 0.6),
+          glassColor: premium
+              ? null
+              : scheme.surfaceContainerHigh.withValues(alpha: 0.6),
         );
 
     return Stack(
