@@ -196,6 +196,9 @@ class _TransitionGlassState extends State<TransitionGlass> {
   /// 播放跳动条、加载圈这类循环动画会一直排着下一帧，等不到全停，过了这么久就不等了
   static const _maxIdleWait = Duration(seconds: 1);
 
+  /// 按下时玻璃长 17（LiquidStretch.nativePressGrowth），每边一半再留点余量
+  static const _pressHeadroom = 10.0;
+
   bool get _transitioning => _watched.any((a) => a.isAnimating);
 
   @override
@@ -270,21 +273,29 @@ class _TransitionGlassState extends State<TransitionGlass> {
     onPointerDown: (_) {
       if (!_transitioning) _snapshot.allowSnapshotting = false;
     },
-    // 玻璃的边会画出布局框两个像素，四周多拍一圈，否则图里的边被切掉
+    // 玻璃的边会画出布局框两个像素，四周多拍一圈，否则图里的边被切掉。
+    // 点了按钮就进二级页时，转场开拍那会儿按钮还鼓着（每边约 8.5），也要拍进去
     child: _Outset(
-      margin: 2,
+      margin: 2 + _pressHeadroom,
       child: GlassSnapshot(
         controller: _snapshot,
-        // 底色只在拍图时垫：平时一直画着会盖住旁边玻璃按下时鼓出来的部分
-        child: ListenableBuilder(
-          listenable: _snapshot,
-          builder: (context, child) => ColoredBox(
-            color: _snapshot.allowSnapshotting
-                ? Theme.of(context).colorScheme.surface
-                : const Color(0x00000000),
-            child: child,
+        child: Padding(
+          padding: const EdgeInsets.all(_pressHeadroom),
+          // 底色只在拍图时垫，也只垫贴着玻璃的那两个像素：平时一直画着、或者垫满整张图，
+          // 都会盖住旁边玻璃按下时鼓出来的部分
+          child: ListenableBuilder(
+            listenable: _snapshot,
+            builder: (context, child) => ColoredBox(
+              color: _snapshot.allowSnapshotting
+                  ? Theme.of(context).colorScheme.surface
+                  : const Color(0x00000000),
+              child: child,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(2),
+              child: widget.child,
+            ),
           ),
-          child: Padding(padding: const EdgeInsets.all(2), child: widget.child),
         ),
       ),
     ),
