@@ -1438,6 +1438,10 @@ class _VolumeButtonState extends State<_VolumeButton> {
     // 展开期间按钮藏起来，看起来就是它自己变成了音量条；缩回去落地了再露出来
     setState(() => _open = true);
     unawaited(Navigator.of(context, rootNavigator: true).push(route));
+    // completed 要等路由销毁后才到，比音量条消失晚一帧，中间那帧按钮也没画，看着就是闪了一下
+    route.animation!.addStatusListener((status) {
+      if (status.isDismissed && mounted) setState(() => _open = false);
+    });
     unawaited(
       route.completed.then((_) {
         if (mounted) setState(() => _open = false);
