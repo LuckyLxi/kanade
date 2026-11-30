@@ -10,6 +10,10 @@ if not exist "%CARGOKIT_TOOL_TEMP_DIR%" (
 )
 cd /D "%CARGOKIT_TOOL_TEMP_DIR%"
 
+if not exist .dart_tool (
+    mkdir .dart_tool
+)
+
 SET BUILD_TOOL_PKG_DIR=%BASEDIR%build_tool
 SET DART=%FLUTTER_ROOT%\bin\cache\dart-sdk\bin\dart
 
@@ -77,7 +81,7 @@ REM There is no CUR_PACKAGE_INFO it was renamed in previous step to %PREV_PACKAG
 REM which means  we need to do pub get and precompile
 if not exist "%PRECOMPILED%" (
     echo Running pub get in "%cd%"
-    "%DART%" pub get --no-precompile
+    "%DART%" pub get
     "%DART%" compile kernel bin/build_tool_runner.dart
 )
 
@@ -85,7 +89,7 @@ if not exist "%PRECOMPILED%" (
 
 REM 253 means invalid snapshot version.
 If %ERRORLEVEL% equ 253 (
-    "%DART%" pub get --no-precompile
+    "%DART%" pub get
     "%DART%" compile kernel bin/build_tool_runner.dart
     "%DART%" "%PRECOMPILED%" %*
 )

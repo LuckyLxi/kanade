@@ -18,6 +18,7 @@ if(WIN32)
     set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
     add_subdirectory("${mpegh_dir}" libmpegh EXCLUDE_FROM_ALL)
     unset(CMAKE_POLICY_VERSION_MINIMUM)
+    target_compile_options(ia_mpeghd_lib PRIVATE /utf-8)
 
     add_library(kanade_ra360 SHARED mpegh_decoder.cpp speaker_layout.cpp)
     target_compile_features(kanade_ra360 PRIVATE cxx_std_17)
