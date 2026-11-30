@@ -95,8 +95,8 @@ class GlassIconButton extends StatelessWidget {
     this.shape = GlassIconButtonShape.circle,
     this.borderRadius = 12,
     this.glowColor,
-    this.glowRadius = 20,
-    this.interactionScale = 0.95,
+    this.glowRadius,
+    this.interactionScale,
     this.useOwnLayer = false,
     this.settings,
     this.quality,
@@ -139,9 +139,8 @@ class GlassIconButton extends StatelessWidget {
 
   /// Scale factor when pressed.
   ///
-  /// Values less than 1.0 create a "squash" effect on tap.
-  /// Defaults to 0.95 (95% of original size).
-  final double interactionScale;
+  /// Defaults to null: the native iOS 26 inflation of [GlassButton].
+  final double? interactionScale;
 
   // ===========================================================================
   // Size and Shape Properties
@@ -172,10 +171,10 @@ class GlassIconButton extends StatelessWidget {
   /// If null, uses white with low opacity.
   final Color? glowColor;
 
-  /// Radius of the glow effect in logical pixels.
+  /// Radius of the glow, as on [GlassButton.glowRadius].
   ///
-  /// Defaults to 20.
-  final double glowRadius;
+  /// Defaults to null: the native iOS 26 sheen.
+  final double? glowRadius;
 
   // ===========================================================================
   // Glass Effect Properties

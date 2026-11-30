@@ -43,6 +43,8 @@ class MinePage extends StatelessWidget {
     // 不要“我的”大标题，右上角只留设置
     return Scaffold(
       appBar: AppBar(
+        // 设置钮按下时会鼓出顶栏
+        clipBehavior: Clip.none,
         actions: [
           Tooltip(
             message: l.settings,
@@ -275,6 +277,21 @@ class _LoggedInState extends State<_LoggedIn> {
   /// false：自己创建的；true：收藏别人的。
   bool _collected = false;
   bool _creating = false;
+
+  /// 有 Impeller 的高画质玻璃时，加号和歌单切换的槽放进同一个玻璃层，
+  /// 加号按下鼓起来碰到槽就粘成一块；其他平台各画各的。
+  static bool get _blend =>
+      KanadeGlass.navigationQuality == GlassQuality.premium;
+
+  Widget _blendGlass(BuildContext context, Widget child) => _blend
+      ? AdaptiveLiquidGlassLayer(
+          settings: KanadeGlass.navigationSettings(context),
+          quality: KanadeGlass.navigationQuality,
+          // 加号按下鼓出层的边界
+          clipExpansion: const EdgeInsets.all(20),
+          child: child,
+        )
+      : child;
   final _scroll = SmoothScrollController();
 
   @override
@@ -441,84 +458,98 @@ class _LoggedInState extends State<_LoggedIn> {
                   ),
                 ),
               ),
-              Tooltip(
-                message: l.createPlaylist,
-                excludeFromSemantics: true,
-                child: TransitionGlass(
-                  child: GlassIconButton(
-                    size: 36,
-                    useOwnLayer: true,
-                    settings: KanadeGlass.navigationSettings(context),
-                    quality: KanadeGlass.navigationQuality,
-                    semanticLabel: l.createPlaylist,
-                    icon: Icon(Icons.add_rounded, color: scheme.onSurface),
-                    // 禁用态会给按钮套 Opacity，玻璃随之消失，所以在回调里挡连点。
-                    onPressed: () async {
-                      if (_creating) return;
-                      _creating = true;
-                      try {
-                        await createPlaylist(context);
-                      } finally {
-                        _creating = false;
-                      }
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
               TransitionGlass(
-                child: SizedBox(
-                  width: 150,
-                  height: 36,
-                  // 槽和导航栏一样是一块玻璃，滑块用导航栏那颗透镜。
-                  // 槽放在旁边而不是包在外面，包在玻璃里的滑块不折射。
-                  // Windows 没有 shader 滤镜，滑块靠这个 scope 截下面的字来折射
-                  child: LiquidGlassScope(
-                    // 截下来的只有字，字之间是透明的，透镜会当成黑色；垫上页面底色
-                    backdropColor: scheme.surface,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: GlassContainer(
-                            useOwnLayer: true,
-                            settings: KanadeGlass.navigationSettings(context),
-                            quality: KanadeGlass.navigationQuality,
-                            shape: const LiquidRoundedRectangle(
-                              borderRadius: 18,
-                            ),
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                        GlassSegmentedControl(
-                          height: 36,
-                          useOwnLayer: true,
+                child: _blendGlass(
+                  context,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Tooltip(
+                        message: l.createPlaylist,
+                        excludeFromSemantics: true,
+                        child: GlassIconButton(
+                          size: 36,
+                          useOwnLayer: !_blend,
                           settings: KanadeGlass.navigationSettings(context),
                           quality: KanadeGlass.navigationQuality,
-                          backgroundColor: Colors.transparent,
-                          indicatorSettings: KanadeGlass.indicatorSettings,
-                          indicatorColor: scheme.onSurface.withValues(
-                            alpha: 0.1,
-                          ),
-                          selectedTextStyle: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                          semanticLabel: l.createPlaylist,
+                          icon: Icon(
+                            Icons.add_rounded,
                             color: scheme.onSurface,
                           ),
-                          unselectedTextStyle: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          segments: [
-                            GlassSegment(label: l.playlistsCreated),
-                            GlassSegment(label: l.playlistsCollected),
-                          ],
-                          selectedIndex: _collected ? 1 : 0,
-                          onSegmentSelected: (i) =>
-                              setState(() => _collected = i == 1),
+                          // 禁用态会给按钮套 Opacity，玻璃随之消失，所以在回调里挡连点。
+                          onPressed: () async {
+                            if (_creating) return;
+                            _creating = true;
+                            try {
+                              await createPlaylist(context);
+                            } finally {
+                              _creating = false;
+                            }
+                          },
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 150,
+                        height: 36,
+                        // 槽和导航栏一样是一块玻璃，滑块用导航栏那颗透镜。
+                        // 槽放在旁边而不是包在外面，包在玻璃里的滑块不折射。
+                        // Windows 没有 shader 滤镜，滑块靠这个 scope 截下面的字来折射
+                        child: LiquidGlassScope(
+                          // 截下来的只有字，字之间是透明的，透镜会当成黑色；垫上页面底色
+                          backdropColor: scheme.surface,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: GlassContainer(
+                                  useOwnLayer: !_blend,
+                                  settings: KanadeGlass.navigationSettings(
+                                    context,
+                                  ),
+                                  quality: KanadeGlass.navigationQuality,
+                                  shape: const LiquidRoundedRectangle(
+                                    borderRadius: 18,
+                                  ),
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                              GlassSegmentedControl(
+                                height: 36,
+                                useOwnLayer: true,
+                                settings: KanadeGlass.navigationSettings(
+                                  context,
+                                ),
+                                quality: KanadeGlass.navigationQuality,
+                                backgroundColor: Colors.transparent,
+                                indicatorSettings:
+                                    KanadeGlass.indicatorSettings,
+                                indicatorColor: scheme.onSurface.withValues(
+                                  alpha: 0.1,
+                                ),
+                                selectedTextStyle: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface,
+                                ),
+                                unselectedTextStyle: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                                segments: [
+                                  GlassSegment(label: l.playlistsCreated),
+                                  GlassSegment(label: l.playlistsCollected),
+                                ],
+                                selectedIndex: _collected ? 1 : 0,
+                                onSegmentSelected: (i) =>
+                                    setState(() => _collected = i == 1),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

@@ -8,7 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-/// 液态玻璃的统一参数，照搬 Hazuki 调好的那套（圆弧透镜 + 亮边 + 暗边）。
+/// 液态玻璃的统一参数。
 abstract final class KanadeGlass {
   static const double navigationControlHeight = 58;
 
@@ -49,14 +49,36 @@ abstract final class KanadeGlass {
         (ceiling == null || ceiling == GlassQuality.premium);
   }
 
-  /// 宽圆弧透镜。premium 引擎的 bevel 以 3 倍基准像素计，72 ≈ 24 逻辑像素过渡。
+  /// Windows 上是宽圆弧透镜，bevel 以 3 倍基准像素计，72 ≈ 24 逻辑像素过渡。
   static LiquidGlassSettings surfaceSettings(
     BuildContext context, {
     GlassQuality quality = GlassQuality.standard,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final circularLens =
-        _usesPremiumRenderer(context, quality) || Platform.isWindows;
+    if (_usesPremiumRenderer(context, quality)) {
+      // iOS 原生材质的边缘折回和高光，但取透明那一档：不加雾，背后内容只柔化一点，
+      // 外沿一圈细亮边。浅色发白一些，下面垫一圈柔和投影显得浮起来
+      return (isDark
+              ? LiquidGlassSettings.ios27Dark
+              : LiquidGlassSettings.ios27Light)
+          .copyWith(
+            frost: 0,
+            blur: 3,
+            ambientRim: 1,
+            glassColor: isDark
+                ? const Color(0x14FFFFFF)
+                : const Color(0x80FFFFFF),
+            bodyMode: GlassBodyMode.clear,
+            shadow: const [
+              BoxShadow(
+                color: Color(0x1A000000),
+                blurRadius: 24,
+                offset: Offset(0, 8),
+              ),
+            ],
+          );
+    }
+    final circularLens = Platform.isWindows;
     return LiquidGlassSettings(
       thickness: circularLens ? 72 : 10,
       blur: _blur,
@@ -102,12 +124,15 @@ abstract final class KanadeGlass {
     shadowElevation: 0,
   );
 
-  /// 着色压得很淡，让后面的封面透得出来。
-  static LiquidGlassSettings navigationSettings(BuildContext context) =>
-      surfaceSettings(context, quality: navigationQuality).copyWith(
-        glassColor: Theme.of(context).colorScheme.surfaceContainer
-            .withValues(alpha: 0.16),
-      );
+  /// 着色压得很淡，让后面的封面透得出来；iOS 材质用它自己实测的底色。
+  static LiquidGlassSettings navigationSettings(BuildContext context) {
+    final settings = surfaceSettings(context, quality: navigationQuality);
+    if (_usesPremiumRenderer(context, navigationQuality)) return settings;
+    return settings.copyWith(
+      glassColor: Theme.of(context).colorScheme.surfaceContainer
+          .withValues(alpha: 0.16),
+    );
+  }
 
   static Future<void> initialize() async {
     await LiquidGlassWidgets.initialize(enablePerformanceMonitor: false);
@@ -250,8 +275,15 @@ class _TransitionGlassState extends State<TransitionGlass> {
       margin: 2,
       child: GlassSnapshot(
         controller: _snapshot,
-        child: ColoredBox(
-          color: Theme.of(context).colorScheme.surface,
+        // 底色只在拍图时垫：平时一直画着会盖住旁边玻璃按下时鼓出来的部分
+        child: ListenableBuilder(
+          listenable: _snapshot,
+          builder: (context, child) => ColoredBox(
+            color: _snapshot.allowSnapshotting
+                ? Theme.of(context).colorScheme.surface
+                : const Color(0x00000000),
+            child: child,
+          ),
           child: Padding(padding: const EdgeInsets.all(2), child: widget.child),
         ),
       ),

@@ -82,7 +82,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 - `audio_service`: notification artwork cache capped at 4 MB.
 - `smtc_windows`: bindings regenerated with frb 2.13.0 to match the project.
-- `liquid_glass_widgets`: arc lens plus Windows background refraction.
+- `liquid_glass_widgets`: arc lens plus Windows background refraction; `GlassIconButton` defaults to the native press inflation and sheen instead of a fixed squash.
 
 ## Reference material
 
