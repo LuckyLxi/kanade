@@ -607,6 +607,11 @@ pub fn record_play(record: PlayRecord) -> Result<(), ApiError> {
     client::core().store.play_log_add(&record).map_err(api_error)
 }
 
+/// 删掉一条播放记录：误切走一首又马上退回去时，那次切歌不算。
+pub fn forget_play(at: i64, mid: String) -> Result<(), ApiError> {
+    client::core().store.play_log_remove(at, &mid).map_err(api_error)
+}
+
 /// `since` 之后的播放记录（Unix 秒），按时间先后。
 pub fn get_play_log(since: i64) -> Result<Vec<PlayRecord>, ApiError> {
     client::core().store.play_log_since(since).map_err(api_error)

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
@@ -11,6 +12,8 @@ import 'package:kanade/player/playback_messages.dart';
 import 'package:kanade/player/player_controller.dart';
 import 'package:kanade/player/player_error.dart';
 import 'package:kanade/player/player_session_store.dart';
+import 'package:kanade/player/smart_shuffle.dart'
+    show smartShuffleEarlySkipSecs;
 import 'package:kanade/settings/locale_controller.dart';
 import 'package:kanade/src/rust/api/types.dart';
 import 'package:kanade/src/rust/frb_generated.dart';
@@ -105,8 +108,21 @@ class _Api implements RustLibApi {
     required int since,
   }) async => [];
   @override
-  Future<void> crateApiMusicRecordPlay({required PlayRecord record}) async =>
-      playLog.add(record);
+  Future<void> crateApiMusicRecordPlay({required PlayRecord record}) async {
+    if (failRecord) throw StateError('db locked');
+    playLog.add(record);
+  }
+
+  bool failRecord = false;
+  int forgets = 0;
+  @override
+  Future<void> crateApiMusicForgetPlay({
+    required int at,
+    required String mid,
+  }) async {
+    forgets++;
+    playLog.removeWhere((r) => r.at == at && r.mid == mid);
+  }
 
   void complete(int id) {
     lyrics[id]!.complete(Lyric(lines: const [], plain: 'lyric$id'));
@@ -128,6 +144,8 @@ class _Api implements RustLibApi {
     audioRequests.clear();
     radarPages.clear();
     playLog.clear();
+    failRecord = false;
+    forgets = 0;
   }
 
   @override
@@ -135,16 +153,18 @@ class _Api implements RustLibApi {
 }
 
 class _Streams implements PlayerStream {
+  _Streams(this._engine);
+  final _Engine _engine;
   @override
-  Stream<bool> get playing => const Stream.empty();
+  Stream<bool> get playing => _engine.playingEvents.stream;
   @override
   Stream<bool> get buffering => const Stream.empty();
   @override
   Stream<bool> get completed => const Stream.empty();
   @override
-  Stream<Duration> get position => const Stream.empty();
+  Stream<Duration> get position => _engine.positionEvents.stream;
   @override
-  Stream<Duration> get duration => const Stream.empty();
+  Stream<Duration> get duration => _engine.durationEvents.stream;
   @override
   Stream<String> get error => const Stream.empty();
   @override
@@ -154,10 +174,32 @@ class _Streams implements PlayerStream {
 class _Engine implements Player {
   final opened = <Playable>[];
   bool disposed = false;
+  final playingEvents = StreamController<bool>.broadcast(sync: true);
+  final durationEvents = StreamController<Duration>.broadcast(sync: true);
+  final positionEvents = StreamController<Duration>.broadcast(sync: true);
   @override
-  final PlayerState state = const PlayerState();
+  PlayerState state = const PlayerState();
   @override
-  PlayerStream get stream => _Streams();
+  PlayerStream get stream => _Streams(this);
+
+  /// 当成这首已经加载好、放起来了。
+  void start() {
+    state = const PlayerState(duration: Duration(seconds: 200));
+    durationEvents.add(state.duration);
+    playingEvents.add(true);
+  }
+
+  /// 一秒一秒地放了 [secs] 秒，再拖回开头。
+  void listen(int secs) {
+    for (var s = 0; s <= secs; s++) {
+      positionEvents.add(Duration(seconds: s));
+    }
+    positionEvents.add(Duration.zero);
+  }
+
+  @override
+  Future<void> pause() async {}
+
   @override
   PlatformPlayer? get platform => null;
   @override
@@ -342,6 +384,32 @@ void main() {
         await tester.pump();
         expect(api.radarPages, [2]);
         expect(player.queue.map((s) => s.mid), ['m1', 'm2', 'm3']);
+      });
+
+      testWidgets('local: a restored smart round carries on in its order', (
+        tester,
+      ) async {
+        api.prefs['play_mode'] = 'shuffle';
+        api.prefs['smart_shuffle'] = 'true';
+        PlayerSessionStore().write(
+          [for (var i = 1; i <= 4; i++) _song(i)],
+          0,
+          'shuffle',
+          round: ['m3', 'm2', 'm4'],
+        );
+        create();
+        addTearDown(close);
+        final played = <String>[];
+        for (var i = 0; i < 3; i++) {
+          await player.next();
+          played.add(player.current!.mid);
+        }
+        expect(played, ['m3', 'm2', 'm4']);
+        expect(
+          jsonDecode(api.prefs['last_session']!)['round'],
+          isNull,
+          reason: 'the round is used up',
+        );
       });
 
       testWidgets('local: seeking a restored song plays from there', (
@@ -805,6 +873,137 @@ void main() {
       await player.previous();
       expect(player.current?.mid, played[i]);
     }
+  });
+
+  testWidgets('going back to a song just skipped forgets the skip', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final engine = _Engine();
+    final player = PlayerController(
+      auth,
+      player: engine,
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([_song(1), _song(2), _song(3)], 0);
+    engine.start();
+    await player.next();
+    engine.start();
+    await tester.pump();
+    expect(api.playLog.map((r) => r.mid), ['m1']);
+    await player.previous();
+    await tester.pump();
+    expect(player.current?.mid, 'm1');
+    expect(api.playLog, isEmpty, reason: 'backing out of m2 is no skip either');
+  });
+
+  group('a skip stays recorded', () {
+    late _Engine engine;
+    late PlayerController player;
+
+    /// 放 m1，切到 m2。播放器要在 testWidgets 里建，计时才走假时钟。
+    Future<void> skipFirst(WidgetTester tester) async {
+      final auth = AuthController(watchSession: false);
+      engine = _Engine();
+      player = PlayerController(
+        auth,
+        player: engine,
+        loadDisplayMetadata: false,
+      );
+      addTearDown(() {
+        player.dispose();
+        auth.dispose();
+      });
+      await player.playList([_song(1), _song(2), _song(3)], 0);
+      engine.start();
+      await player.next();
+      engine.start();
+      await tester.pump();
+    }
+
+    testWidgets('after the next song was really listened to', (tester) async {
+      await skipFirst(tester);
+      engine.listen(smartShuffleEarlySkipSecs);
+      await player.previous();
+      await tester.pump();
+      expect(player.current?.mid, 'm1');
+      expect(api.playLog.map((r) => r.mid), ['m1', 'm2']);
+    });
+
+    testWidgets('after a pause', (tester) async {
+      await skipFirst(tester);
+      await player.pause();
+      await player.previous();
+      await tester.pump();
+      expect(player.current?.mid, 'm1');
+      expect(api.playLog.map((r) => r.mid), ['m1']);
+    });
+
+    testWidgets('and nothing is removed when it was never saved', (
+      tester,
+    ) async {
+      api.failRecord = true;
+      await skipFirst(tester);
+      await player.previous();
+      await tester.pump();
+      expect(player.current?.mid, 'm1');
+      expect(api.forgets, 0);
+    });
+  });
+
+  testWidgets('shuffle: going back along history forgets the skip', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final engine = _Engine();
+    final player = PlayerController(
+      auth,
+      player: engine,
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([for (var i = 1; i <= 6; i++) _song(i)], 0);
+    player.setMode(PlayMode.shuffle);
+    engine.start();
+    await player.next();
+    engine.start();
+    await tester.pump();
+    expect(api.playLog.map((r) => r.mid), ['m1']);
+    await player.previous();
+    await tester.pump();
+    expect(player.current?.mid, 'm1');
+    expect(api.playLog, isEmpty);
+  });
+
+  testWidgets('smart shuffle: the song backed out of comes next again', (
+    tester,
+  ) async {
+    api.prefs['smart_shuffle'] = 'true';
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([for (var i = 1; i <= 6; i++) _song(i)], 0);
+    player.setMode(PlayMode.shuffle);
+    await player.next();
+    final left = player.current!.mid;
+    await player.previous();
+    expect(player.current?.mid, 'm1');
+    await player.next();
+    expect(player.current?.mid, left);
   });
 
   testWidgets('manual selection overrides pending next songs', (tester) async {

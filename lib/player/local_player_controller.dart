@@ -121,6 +121,8 @@ class _LocalPlayerController extends PlayerController {
       _radio = _radioSource!._fetcher(pages);
     }
     _restoredRadio = null;
+    if (mode == PlayMode.shuffle && smartShuffle) _round.addAll(_restoredRound);
+    _restoredRound = const [];
     if (volume != 100) unawaited(_player.setVolume(volume));
     if (floatOutput) _floatFilter = _applyFloatFilter();
     if (eqEnabled) _queueEq();
@@ -339,6 +341,9 @@ class _LocalPlayerController extends PlayerController {
         };
 
   @override
+  List<String>? get _roundSession => _round.isEmpty ? null : _round;
+
+  @override
   Future<void> playList(
     List<Song> songs,
     int? start, {
@@ -367,6 +372,7 @@ class _LocalPlayerController extends PlayerController {
     _finishPlay(interrupted: true);
     _radio = null;
     _history.clear();
+    _skips.clear();
     _resetRound();
     _playingMid = null;
     queue = List.of(songs);
@@ -387,6 +393,7 @@ class _LocalPlayerController extends PlayerController {
     first ??= await fetch();
     if (first.isEmpty) throw StateError('radio returned no songs');
     _finishPlay(interrupted: true);
+    _skips.clear();
     _radio = fetch;
     _radioSource = source;
     _radioPages = 1;
@@ -488,10 +495,13 @@ class _LocalPlayerController extends PlayerController {
     } catch (e) {
       debugPrint('play log unavailable: $e');
     }
+    final last = _history.reversed.take(5).toList().reversed;
+    final byMid = {for (final s in queue) s.mid: s};
     final order = shuffleRound(
       songs,
       ShuffleScores(log, now: now, isLiked: _isLiked, newDownloads: downloads),
-      avoidFirst: _history.reversed.take(5).toSet(),
+      avoidFirst: last.toSet(),
+      recent: [for (final mid in last) ?byMid[mid], ?current],
       random: _random,
     );
     return [for (final s in order) s.mid];
@@ -513,8 +523,8 @@ class _LocalPlayerController extends PlayerController {
         log.heard.inSeconds < smartShuffleEarlySkipSecs) {
       return;
     }
-    try {
-      await api.recordPlay(
+    final saved = Future.sync(
+      () => api.recordPlay(
         record: PlayRecord(
           at: log.at,
           mid: log.song.mid,
@@ -528,10 +538,41 @@ class _LocalPlayerController extends PlayerController {
           shuffle: log.shuffle,
           picked: log.picked,
         ),
-      );
+      ),
+    );
+    if (!completed && log.heard.inSeconds < smartShuffleEarlySkipSecs) {
+      _skips.add((mid: log.song.mid, at: log.at, saved: saved));
+      if (_skips.length > 20) _skips.removeAt(0);
+    } else {
+      _skips.clear();
+    }
+    try {
+      await saved;
     } catch (e) {
       debugPrint('play log not saved: $e');
     }
+  }
+
+  /// 刚才连着切掉的几首，从早到晚。按上一首退回去时，那次切歌不算。
+  /// 暂停过就不算“马上退回去”了，[pause] 时清掉。
+  final _skips = <({String mid, int at, Future<void> saved})>[];
+
+  /// 按上一首回到 [mid]：它要是刚被切掉的，删掉那条记录。
+  void _forgetSkip(String mid) {
+    final last = _skips.isEmpty ? null : _skips.removeLast();
+    if (last == null || last.mid != mid) {
+      _skips.clear();
+      return;
+    }
+    // 写进去之前删就删不到；没写进去的不用删，那边已经报过错
+    unawaited(
+      last.saved.then(
+        (_) => api
+            .forgetPlay(at: last.at, mid: mid)
+            .catchError((Object e) => debugPrint('play log not removed: $e')),
+        onError: (_) {},
+      ),
+    );
   }
 
   /// 把歌插到当前这首后面。连着点几首时，后点的先放。
@@ -895,14 +936,28 @@ class _LocalPlayerController extends PlayerController {
       await _player.seek(Duration.zero);
       return;
     }
+    var i = (index - 1 + queue.length) % queue.length;
+    var record = true;
     if (mode == PlayMode.shuffle && _radio == null) {
       while (_history.isNotEmpty) {
         final mid = _history.removeLast();
-        final i = queue.indexWhere((s) => s.mid == mid);
-        if (i >= 0 && i != index) return _playAt(i, record: false);
+        final j = queue.indexWhere((s) => s.mid == mid);
+        if (j >= 0 && j != index) {
+          i = j;
+          record = false;
+          break;
+        }
       }
     }
-    await _playAt((index - 1 + queue.length) % queue.length);
+    // 退回去不是嫌这首不好听；退回的那首要是刚被切掉的，也不算
+    _finishPlay(interrupted: true);
+    _forgetSkip(queue[i].mid);
+    // 这首没怎么听，再按下一首还是它
+    if (mode == PlayMode.shuffle && smartShuffle && _radio == null) {
+      final mid = queue[index].mid;
+      if (!_round.contains(mid)) _round.insert(0, mid);
+    }
+    await _playAt(i, record: record);
   }
 
   @override
@@ -936,6 +991,7 @@ class _LocalPlayerController extends PlayerController {
 
   @override
   Future<void> pause() async {
+    _skips.clear();
     if (playing) {
       // 按钮先变成暂停，声音淡下去再真正停；中途又按了播放就不停了
       playing = false;
@@ -998,6 +1054,7 @@ class _LocalPlayerController extends PlayerController {
     smartShuffle = v;
     _resetRound();
     api.setPref(key: PlayerController._smartShuffleKey, value: '$v');
+    _saveSession();
     notifyListeners();
   }
 

@@ -326,10 +326,22 @@ abstract class PlayerController extends ChangeNotifier {
   /// 启动时从会话里读到的电台，由本地播放器接着往下取。
   Map<String, dynamic>? _restoredRadio;
 
+  /// 智能随机这一轮还没放到的歌，存进会话，重启后接着放完这一轮。
+  List<String>? get _roundSession => null;
+
+  /// 启动时从会话里读到的那一轮，由本地播放器接着用。
+  List<String> _restoredRound = const [];
+
   /// 记下队列、当前歌曲和播放模式，下次启动时播放栏还显示这首。
   void _saveSession() {
     if (current == null) return;
-    _sessionStore.write(queue, index, mode.name, radio: _radioSession);
+    _sessionStore.write(
+      queue,
+      index,
+      mode.name,
+      radio: _radioSession,
+      round: _roundSession,
+    );
   }
 
   /// 恢复上次的队列，只显示不播放。
@@ -339,6 +351,7 @@ abstract class PlayerController extends ChangeNotifier {
     queue = session.queue;
     index = session.index;
     _restoredRadio = session.radio;
+    _restoredRound = session.round;
     // 旧版本只把模式存在会话里
     if (api.getPref(key: _modeKey) == null) {
       mode = PlayMode.values.asNameMap()[session.mode] ?? mode;

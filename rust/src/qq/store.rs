@@ -202,6 +202,13 @@ impl Store {
         Ok(())
     }
 
+    /// 删掉 `at` 时开始放的 `mid` 那条播放记录。
+    pub fn play_log_remove(&self, at: i64, mid: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM play_log WHERE at = ?1 AND mid = ?2", params![at, mid])?;
+        Ok(())
+    }
+
     /// `since` 之后的播放记录，按时间先后。
     pub fn play_log_since(&self, since: i64) -> Result<Vec<PlayRecord>> {
         let conn = self.conn.lock().unwrap();
@@ -304,5 +311,8 @@ mod tests {
         assert!(rows[1].singer_mids.is_empty());
         assert!(rows[0].shuffle && !rows[0].completed && !rows[0].picked);
         assert_eq!((rows[0].genre, rows[0].listened_secs), (34, 12));
+        store.play_log_remove(1_000 + 100 * 86400, "new").unwrap();
+        let rows = store.play_log_since(0).unwrap();
+        assert_eq!(rows.iter().map(|r| r.mid.as_str()).collect::<Vec<_>>(), ["local"]);
     }
 }

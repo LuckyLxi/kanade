@@ -78,6 +78,32 @@ void main() {
     }
   });
 
+  test('a singer just played is not right at the start of the next round', () {
+    final songs = [
+      for (var i = 0; i < 3; i++) _song(i, singer: 'jay'),
+      for (var i = 3; i < 20; i++) _song(i, singer: 'other$i'),
+    ];
+    for (var seed = 0; seed < 20; seed++) {
+      final order = shuffleRound(
+        songs,
+        ShuffleScores(const [], now: _now),
+        recent: [_song(99, singer: 'jay')],
+        random: Random(seed),
+      );
+      final first = order.indexWhere((s) => s.singers.first.mid == 'jay');
+      expect(first, greaterThanOrEqualTo(3), reason: '$seed');
+    }
+  });
+
+  test('a singer just played is held back only a few songs', () {
+    final order = [
+      _song(0, singer: 'jay'),
+      for (var i = 1; i < 300; i++) _song(i, singer: 'other$i'),
+    ];
+    final spread = spreadSingers(order, recent: [_song(999, singer: 'jay')]);
+    expect(spread.indexWhere((s) => s.mid == 'm0'), inInclusiveRange(1, 6));
+  });
+
   test('the end of the last round does not start the next one', () {
     final songs = [for (var i = 0; i < 30; i++) _song(i)];
     final avoid = {'m0', 'm1', 'm2'};

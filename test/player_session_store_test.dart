@@ -97,6 +97,34 @@ void main() {
     expect(store.read()!.index, 1);
   });
 
+  test('rewrites the round only when it changes other than from the front', () {
+    store.write([_song], 0, 'shuffle', round: ['a', 'b', 'c']);
+    api.prefs['last_session_round'] = jsonEncode(['kept', 'b', 'c']);
+    store.write([_song], 0, 'shuffle', round: ['b', 'c']);
+    expect(PlayerSessionStore().read()!.round, ['b', 'c']);
+    store.write([_song], 0, 'shuffle', round: ['x', 'b', 'c']);
+    expect(PlayerSessionStore().read()!.round, ['x', 'b', 'c']);
+    store.write([_song], 0, 'shuffle');
+    expect(PlayerSessionStore().read()!.round, isEmpty);
+  });
+
+  test('a round that cannot be read drops only the round', () {
+    store.write([_song], 0, 'shuffle', round: ['a', 'b']);
+    api.prefs.remove('last_session_round');
+    final session = PlayerSessionStore().read()!;
+    expect(session.queue.single.mid, _song.mid);
+    expect(session.round, isEmpty);
+  });
+
+  test('a round with bad entries is dropped and later writes still work', () {
+    store.write([_song], 0, 'shuffle', round: ['a', 'b']);
+    api.prefs['last_session_round'] = jsonEncode([1, 'b']);
+    final restored = PlayerSessionStore();
+    expect(restored.read()!.round, isEmpty);
+    restored.write([_song], 0, 'shuffle', round: ['b']);
+    expect(PlayerSessionStore().read()!.round, ['b']);
+  });
+
   test('ignores a session whose position was not saved with its queue', () {
     store.write([_song], 0, 'sequence');
     api.prefs['last_session_queue'] = jsonEncode([

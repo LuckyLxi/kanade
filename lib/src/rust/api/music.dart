@@ -510,6 +510,10 @@ Future<void> clearCache() => RustLib.instance.api.crateApiMusicClearCache();
 Future<void> recordPlay({required PlayRecord record}) =>
     RustLib.instance.api.crateApiMusicRecordPlay(record: record);
 
+/// 删掉一条播放记录：误切走一首又马上退回去时，那次切歌不算。
+Future<void> forgetPlay({required PlatformInt64 at, required String mid}) =>
+    RustLib.instance.api.crateApiMusicForgetPlay(at: at, mid: mid);
+
 /// `since` 之后的播放记录（Unix 秒），按时间先后。
 Future<List<PlayRecord>> getPlayLog({required PlatformInt64 since}) =>
     RustLib.instance.api.crateApiMusicGetPlayLog(since: since);

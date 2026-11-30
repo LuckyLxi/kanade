@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import '../data/song_json.dart';
 import '../src/rust/api/music.dart' as api;
@@ -9,11 +10,21 @@ import '../src/rust/api/types.dart';
 class PlayerSessionStore {
   static const _key = 'last_session';
   static const _queueKey = 'last_session_queue';
+  static const _roundKey = 'last_session_round';
 
   /// 上次写进去（或读出来）的队列。控制器改队列总是换一个新列表，同一个就不用再写。
   List<Song>? _written;
 
-  ({List<Song> queue, int index, String? mode, Map<String, dynamic>? radio})?
+  /// 上次写进去（或读出来）的一轮。切歌只从前面取走，剩下的还是它的结尾，只记剩几首。
+  List<String> _writtenRound = const [];
+
+  ({
+    List<Song> queue,
+    int index,
+    String? mode,
+    Map<String, dynamic>? radio,
+    List<String> round,
+  })?
   read() {
     final raw = api.getPref(key: _key);
     if (raw == null) return null;
@@ -36,9 +47,24 @@ class PlayerSessionStore {
         index: index,
         mode: m['mode'] is String ? m['mode'] as String : null,
         radio: m['radio'] as Map<String, dynamic>?,
+        round: m['round'] is int ? _readRound(m['round'] as int) : const [],
       );
     } catch (_) {
       return null;
+    }
+  }
+
+  /// 那一轮读不出来只丢这一轮，队列照样恢复。
+  List<String> _readRound(int left) {
+    if (left <= 0) return const [];
+    try {
+      final all = List<String>.from(
+        jsonDecode(api.getPref(key: _roundKey)!) as List,
+      );
+      _writtenRound = all;
+      return all.sublist(max(0, all.length - left));
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -53,6 +79,7 @@ class PlayerSessionStore {
     int index,
     String mode, {
     Map<String, Object?>? radio,
+    List<String>? round,
   }) {
     if (!identical(queue, _written)) {
       api.setPref(
@@ -61,6 +88,10 @@ class PlayerSessionStore {
       );
       _written = queue;
     }
+    if (round != null && !_endsWith(_writtenRound, round)) {
+      api.setPref(key: _roundKey, value: jsonEncode(round));
+      _writtenRound = List.of(round);
+    }
     api.setPref(
       key: _key,
       value: jsonEncode({
@@ -68,7 +99,17 @@ class PlayerSessionStore {
         'mid': index >= 0 && index < queue.length ? queue[index].mid : null,
         'mode': mode,
         'radio': ?radio,
+        'round': ?round?.length,
       }),
     );
   }
+}
+
+bool _endsWith(List<String> list, List<String> tail) {
+  final start = list.length - tail.length;
+  if (start < 0) return false;
+  for (var i = 0; i < tail.length; i++) {
+    if (list[start + i] != tail[i]) return false;
+  }
+  return true;
 }

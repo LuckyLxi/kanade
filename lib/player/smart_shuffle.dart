@@ -127,10 +127,12 @@ class ShuffleScores {
 
 /// 排一轮随机顺序：分数高的更容易靠前，同一歌手的歌尽量隔开，
 /// [avoidFirst]（上一轮最后放的几首）不排在开头。
+/// [recent] 是这一轮之前刚放过的歌（从早到晚），它们的歌手也要和这一轮开头隔开。
 List<Song> shuffleRound(
   List<Song> songs,
   ShuffleScores scores, {
   Set<String> avoidFirst = const {},
+  List<Song> recent = const [],
   Random? random,
 }) {
   final rng = random ?? Random();
@@ -153,12 +155,13 @@ List<Song> shuffleRound(
     order.removeWhere(late.contains);
     order.insertAll(min(head, order.length), late);
   }
-  return spreadSingers(order);
+  return spreadSingers(order, recent: recent);
 }
 
 /// 尽量按顺序取，但同一歌手两首之间至少隔开“平均间隔的六成”。
 /// 只往后看几首，找不到合适的就取隔得最开的那首，不至于把顺序打得太乱。
-List<Song> spreadSingers(List<Song> order) {
+/// [recent] 当作排在 [order] 前面、已经放过的歌。
+List<Song> spreadSingers(List<Song> order, {List<Song> recent = const []}) {
   const lookahead = 12;
   final left = <String, int>{};
   // 每个歌手的歌在 order 里的位置，从前往后
@@ -179,7 +182,14 @@ List<Song> spreadSingers(List<Song> order) {
   var remaining = order.length;
   final cursor = <String, int>{};
   final result = <Song>[];
-  final lastAt = <String, int>{};
+  // 和刚放过的最多隔开 recentGap 首：照 gap 算，这一轮只有一首的歌手会被推到最后
+  const recentGap = 6;
+  final lastAt = <String, int>{
+    for (var i = 0; i < recent.length; i++)
+      for (final g in recent[i].singers)
+        if (gap[g.mid] case final d?)
+          g.mid: i - recent.length - (d - min(d, recentGap)).ceil(),
+  };
   double room(Song s) {
     var r = double.infinity;
     for (final g in s.singers) {
