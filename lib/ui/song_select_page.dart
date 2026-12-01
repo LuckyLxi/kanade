@@ -17,7 +17,7 @@ class SongSelectPage extends StatefulWidget {
 
   final List<Song> songs;
 
-  /// 从“我喜欢”进来时红心按钮改成取消喜欢。
+  /// 从“我喜欢”进来时红心按钮改成取消喜欢，直接放也算放“我喜欢”。
   final bool unlike;
 
   static Route<void> route(List<Song> songs, {bool unlike = false}) =>
@@ -44,7 +44,7 @@ class _SongSelectPageState extends State<SongSelectPage> {
     final l = AppLocalizations.of(context);
     final player = context.read<PlayerController>();
     if (player.current == null) {
-      await player.playList(songs, 0);
+      await player.playList(songs, 0, liked: widget.unlike);
       return true;
     }
     // 倒着插到当前这首后面，播放顺序和勾选的顺序一样

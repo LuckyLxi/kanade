@@ -24,6 +24,8 @@ class PlayerSessionStore {
     String? mode,
     Map<String, dynamic>? radio,
     List<String> round,
+    bool liked,
+    Set<String> recommended,
   })?
   read() {
     final raw = api.getPref(key: _key);
@@ -48,6 +50,10 @@ class PlayerSessionStore {
         mode: m['mode'] is String ? m['mode'] as String : null,
         radio: m['radio'] as Map<String, dynamic>?,
         round: m['round'] is int ? _readRound(m['round'] as int) : const [],
+        liked: m['liked'] == true,
+        recommended: m['recommended'] is List
+            ? Set<String>.from(m['recommended'] as List)
+            : const {},
       );
     } catch (_) {
       return null;
@@ -80,6 +86,8 @@ class PlayerSessionStore {
     String mode, {
     Map<String, Object?>? radio,
     List<String>? round,
+    bool liked = false,
+    Set<String> recommended = const {},
   }) {
     if (!identical(queue, _written)) {
       api.setPref(
@@ -100,6 +108,8 @@ class PlayerSessionStore {
         'mode': mode,
         'radio': ?radio,
         'round': ?round?.length,
+        if (liked) 'liked': true,
+        if (recommended.isNotEmpty) 'recommended': recommended.toList(),
       }),
     );
   }

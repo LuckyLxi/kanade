@@ -789,6 +789,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get smartShuffleHint => 'Shuffle picks songs based on how you listen';
 
   @override
+  String get recommendInLiked => 'Mix in recommendations';
+
+  @override
+  String get recommendInLikedHint =>
+      'Mixes in a song or two you might like while playing Liked songs';
+
+  @override
+  String get recommendedSong => 'Recommended';
+
+  @override
   String get floatOutput => '32-bit float output';
 
   @override

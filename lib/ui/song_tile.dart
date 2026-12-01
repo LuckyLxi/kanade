@@ -17,6 +17,7 @@ class SongTile extends StatelessWidget {
     this.rank,
     this.onRemove,
     this.tags = const [],
+    this.liked = false,
   });
 
   final List<Song> songs;
@@ -28,6 +29,9 @@ class SongTile extends StatelessWidget {
 
   /// 搜索结果里的“飙升榜No.18”、一句热评这类标签，显示在歌手名下面一行。
   final List<String> tags;
+
+  /// [songs] 是“我喜欢”。
+  final bool liked;
 
   static const _coverSize = 48.0;
 
@@ -140,7 +144,8 @@ class SongTile extends StatelessWidget {
         ],
       ),
       contentPadding: const EdgeInsetsDirectional.only(start: 16, end: 4),
-      onTap: () => context.read<PlayerController>().playList(songs, index),
+      onTap: () =>
+          context.read<PlayerController>().playList(songs, index, liked: liked),
       onLongPress: () => showSongActions(context, song, onRemove: onRemove),
     );
   }

@@ -115,6 +115,7 @@ abstract class PlayerController extends ChangeNotifier {
   static const _defaultQualityKey = 'default_quality';
   static const _modeKey = 'play_mode';
   static const _smartShuffleKey = 'smart_shuffle';
+  static const _recommendKey = 'liked_recommend';
   static const _volumeKey = 'volume';
   static const _fadeKey = 'song_fade_seconds';
   static const _sleepAfterSongKey = 'sleep_after_song';
@@ -160,6 +161,15 @@ abstract class PlayerController extends ChangeNotifier {
 
   /// 随机模式按播放记录一轮一轮排顺序，见 [shuffleRound]；关着时每次从整个队列随便抽一首。
   bool smartShuffle = api.getPref(key: _smartShuffleKey) == 'true';
+
+  /// 放“我喜欢”时，每放 1–3 首插一两首推荐。
+  bool recommendInLiked = api.getPref(key: _recommendKey) == 'true';
+
+  /// 队列是从“我喜欢”放的。
+  bool likedQueue = false;
+
+  /// 队列里插进来的推荐歌（mid）。它们不记进播放记录，轮过去就从队列里拿掉。
+  Set<String> recommended = const {};
   bool playing = false;
 
   /// 进度还在走。暂停淡出时 [playing] 已经是 false，声音和进度要等淡完才停。
@@ -219,8 +229,13 @@ abstract class PlayerController extends ChangeNotifier {
   int _qualitiesToken = 0;
 
   /// [start] 为 null 时按播放模式选第一首（随机播放）。“播放全部”这类不是点了某首的，
-  /// [picked] 传 false，智能随机不把它当成用户选的。
-  Future<void> playList(List<Song> songs, int? start, {bool picked = true});
+  /// [picked] 传 false，智能随机不把它当成用户选的。[liked]：放的是“我喜欢”。
+  Future<void> playList(
+    List<Song> songs,
+    int? start, {
+    bool picked = true,
+    bool liked = false,
+  });
   Future<void> playRadio(RadioSource source, {List<Song>? first});
   PlayNextResult playNext(Song song);
   Future<void> playAt(int i);
@@ -241,6 +256,7 @@ abstract class PlayerController extends ChangeNotifier {
   Future<void> restorePosition(Duration d);
   void setMode(PlayMode m);
   void setSmartShuffle(bool v);
+  void setRecommendInLiked(bool v);
   void cycleMode() =>
       setMode(PlayMode.values[(mode.index + 1) % PlayMode.values.length]);
   void setDefaultQuality(Quality q);
@@ -341,6 +357,8 @@ abstract class PlayerController extends ChangeNotifier {
       mode.name,
       radio: _radioSession,
       round: _roundSession,
+      liked: likedQueue,
+      recommended: recommended,
     );
   }
 
@@ -352,6 +370,11 @@ abstract class PlayerController extends ChangeNotifier {
     index = session.index;
     _restoredRadio = session.radio;
     _restoredRound = session.round;
+    likedQueue = session.liked;
+    recommended = {
+      for (final s in queue)
+        if (session.recommended.contains(s.mid)) s.mid,
+    };
     // 旧版本只把模式存在会话里
     if (api.getPref(key: _modeKey) == null) {
       mode = PlayMode.values.asNameMap()[session.mode] ?? mode;

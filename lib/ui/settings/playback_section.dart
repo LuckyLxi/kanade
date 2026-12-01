@@ -34,6 +34,9 @@ class _PlaybackSectionState extends State<_PlaybackSection> {
     final smartShuffle = context.select<PlayerController, bool>(
       (p) => p.smartShuffle,
     );
+    final recommendInLiked = context.select<PlayerController, bool>(
+      (p) => p.recommendInLiked,
+    );
     final eqEnabled = context.select<PlayerController, bool>(
       (p) => p.eqEnabled,
     );
@@ -80,6 +83,19 @@ class _PlaybackSectionState extends State<_PlaybackSection> {
             value: smartShuffle,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: context.read<PlayerController>().setSmartShuffle,
+          ),
+        ),
+        _Item(
+          icon: Icons.auto_awesome_outlined,
+          title: l.recommendInLiked,
+          hint: l.recommendInLikedHint,
+          onTap: () => context.read<PlayerController>().setRecommendInLiked(
+            !recommendInLiked,
+          ),
+          trailing: Switch(
+            value: recommendInLiked,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: context.read<PlayerController>().setRecommendInLiked,
           ),
         ),
         _Item(

@@ -44,8 +44,9 @@ class _Api implements RustLibApi {
   final requests = <int>[];
   final unavailable = <String>{};
   final audioRequests = <String>[];
+  UserInfo? user;
   @override
-  UserInfo? crateApiMusicCurrentUser() => null;
+  UserInfo? crateApiMusicCurrentUser() => user;
   @override
   String? crateApiMusicGetPref({required String key}) => prefs[key];
   @override
@@ -98,6 +99,17 @@ class _Api implements RustLibApi {
     radarPages.add(page);
     return [_song(2), _song(3)];
   }
+
+  final similar = <int, List<Song>>{};
+  List<Song> guess = [];
+  @override
+  Future<List<Song>> crateApiMusicGetSimilarSongs({
+    required int songId,
+  }) async => similar[songId] ?? [];
+  @override
+  Future<List<Song>> crateApiMusicGetGuessYouLike() async => guess;
+  @override
+  Future<void> crateApiMusicReportPlay({required int songId}) async {}
 
   final playLog = <PlayRecord>[];
   @override
@@ -162,6 +174,9 @@ class _Api implements RustLibApi {
     audioRequests.clear();
     radarPages.clear();
     playLog.clear();
+    user = null;
+    similar.clear();
+    guess = [];
     failRecord = false;
     forgets = 0;
   }
@@ -292,6 +307,8 @@ PlaybackMessage _snapshot(List<Song> queue, int index) => {
   'floatOutput': false,
   'normalizeVolume': false,
   'smartShuffle': false,
+  'recommendInLiked': false,
+  'recommended': <String>[],
   'eqEnabled': false,
   // 过 JSON 后整数 dB 是 int
   'eqBands': List.filled(PlayerController.eqFrequencies.length, 0),
@@ -439,6 +456,42 @@ void main() {
         );
       });
 
+      testWidgets('local: restored recommendations right after play next', (
+        tester,
+      ) async {
+        PlayerSessionStore().write(
+          [for (var i = 1; i <= 5; i++) _song(i)],
+          0,
+          'shuffle',
+          liked: true,
+          recommended: {'m2', 'm3'},
+        );
+        create();
+        addTearDown(close);
+        await player.next();
+        expect(player.current!.mid, 'm2');
+        await player.next();
+        expect(player.current!.mid, 'm3');
+      });
+
+      testWidgets('local: restored recommendations further on are not pinned', (
+        tester,
+      ) async {
+        PlayerSessionStore().write(
+          [for (var i = 1; i <= 6; i++) _song(i)],
+          1,
+          'sequence',
+          liked: true,
+          recommended: {'m5'},
+        );
+        create();
+        addTearDown(close);
+        await player.next();
+        expect(player.current!.mid, 'm3');
+        expect(player.queue.map((s) => s.mid), isNot(contains('m5')));
+        expect(player.recommended, isEmpty);
+      });
+
       testWidgets('local: seeking a restored song plays from there', (
         tester,
       ) async {
@@ -546,6 +599,7 @@ void main() {
       ],
       0,
       true,
+      false,
     ]);
     await player.pause();
     await player.seek(const Duration(seconds: 5));
@@ -1046,6 +1100,29 @@ void main() {
     expect(player.current?.mid, 'm3');
   });
 
+  testWidgets('a failed next song keeps the rest playing next', (tester) async {
+    final auth = AuthController(watchSession: false);
+    final player = PlayerController(
+      auth,
+      player: _Engine(),
+      loadDisplayMetadata: false,
+    );
+    addTearDown(() {
+      player.dispose();
+      auth.dispose();
+    });
+    await player.playList([for (var i = 1; i <= 6; i++) _song(i)], 0);
+    player.setMode(PlayMode.shuffle);
+    player.playNext(_song(10));
+    player.playNext(_song(11));
+    player.playNext(_song(12));
+    api.unavailable.add('m12');
+    await player.next();
+    expect(player.current?.mid, 'm11');
+    await player.next();
+    expect(player.current?.mid, 'm10');
+  });
+
   testWidgets('the later of two smart shuffle plays wins', (tester) async {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
@@ -1129,6 +1206,269 @@ void main() {
     final last = player.current!.mid;
     await player.next();
     expect(player.current!.mid, isNot(last));
+  });
+
+  group('recommendations in liked', () {
+    late AuthController auth;
+    late _Engine engine;
+    late PlayerController player;
+    final liked = [for (var i = 1; i <= 8; i++) _song(i)];
+    bool isRec(String mid) => !liked.any((s) => s.mid == mid);
+    final likedNow = <String>{};
+
+    /// 当前这首放起来，听到 90%。
+    void hear() {
+      engine.start();
+      engine.positionEvents.add(const Duration(seconds: 180));
+    }
+
+    /// 一首首往下放，直到当前这首后面插好了至少 [count] 首推荐。
+    Future<void> untilRecs(WidgetTester tester, {int count = 1}) async {
+      while (player.recommended.length < count || isRec(player.current!.mid)) {
+        await player.next();
+        hear();
+        await tester.pump();
+      }
+    }
+
+    // 要在测试里建，放在 setUp 里它的 Future 不归测试的假时钟管，会一直等不到
+    void create() {
+      api.user = const UserInfo(uin: '1', nickname: '', avatarUrl: '');
+      for (var i = 1; i <= 8; i++) {
+        api.similar[i] = [for (var j = 0; j < 6; j++) _song(100 * i + j)];
+      }
+      likedNow
+        ..clear()
+        ..addAll(liked.map((s) => s.mid));
+      auth = AuthController(watchSession: false);
+      engine = _Engine();
+      player = PlayerController(
+        auth,
+        player: engine,
+        loadDisplayMetadata: false,
+        isLiked: (s) => likedNow.contains(s.mid),
+      );
+      player.setRecommendInLiked(true);
+      addTearDown(() {
+        player.dispose();
+        auth.dispose();
+      });
+    }
+
+    testWidgets('one or two after every one to three liked songs', (
+      tester,
+    ) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      final played = [player.current!.mid];
+      for (var n = 0; n < 40; n++) {
+        await tester.pump();
+        await player.next();
+        hear();
+        played.add(player.current!.mid);
+        expect(player.queue.length, lessThanOrEqualTo(liked.length + 2));
+      }
+      final recs = played.where(isRec).toList();
+      expect(recs, isNotEmpty);
+      expect(recs.toSet(), hasLength(recs.length));
+      var likedRun = 0;
+      var recRun = 0;
+      for (final mid in played) {
+        if (isRec(mid)) {
+          if (recRun == 0) expect(likedRun, inInclusiveRange(1, 3));
+          recRun++;
+          likedRun = 0;
+          expect(recRun, lessThanOrEqualTo(2));
+        } else {
+          likedRun++;
+          recRun = 0;
+        }
+      }
+      // 推荐歌放过就从队列里拿掉
+      expect(
+        player.queue.where((s) => isRec(s.mid)).length,
+        lessThanOrEqualTo(2),
+      );
+    });
+
+    testWidgets('picked from the song heard to 90%', (tester) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      await tester.pump();
+      await untilRecs(tester);
+      final seed = player.current!;
+      final rec = player.queue[player.index + 1];
+      expect(api.similar[seed.id]!.map((s) => s.mid), contains(rec.mid));
+    });
+
+    testWidgets('songs skipped before 90% are not counted', (tester) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      for (var n = 0; n < 12; n++) {
+        engine.start();
+        engine.positionEvents.add(const Duration(seconds: 170));
+        await tester.pump();
+        await player.next();
+      }
+      expect(player.recommended, isEmpty);
+      expect(player.queue, hasLength(liked.length));
+    });
+
+    testWidgets('not in other lists', (tester) async {
+      create();
+      await player.playList(liked, 0);
+      for (var n = 0; n < 10; n++) {
+        await tester.pump();
+        await player.next();
+        expect(isRec(player.current!.mid), isFalse);
+      }
+      expect(player.queue, hasLength(liked.length));
+    });
+
+    testWidgets('kept out of the play log and dropped when turned off', (
+      tester,
+    ) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      while (!isRec(player.current!.mid)) {
+        await tester.pump();
+        await player.next();
+        hear();
+      }
+      final rec = player.current!.mid;
+      await player.next();
+      await tester.pump();
+      expect(api.playLog.map((r) => r.mid), isNot(contains(rec)));
+      expect(api.playLog, isNotEmpty);
+      // 等到下一批推荐插好、还没轮到
+      await untilRecs(tester);
+      player.setRecommendInLiked(false);
+      expect(player.recommended, isEmpty);
+      expect(player.queue.map((s) => s.mid), liked.map((s) => s.mid));
+    });
+
+    testWidgets('liked ones stay when turned off', (tester) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      await tester.pump();
+      await untilRecs(tester);
+      final rec = player.queue[player.index + 1].mid;
+      likedNow.add(rec);
+      player.setRecommendInLiked(false);
+      expect(player.queue.map((s) => s.mid), contains(rec));
+      expect(player.recommended, isEmpty);
+    });
+
+    testWidgets('go after songs queued to play next', (tester) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      for (var n = 0; ; n++) {
+        final queued = _song(900 + n);
+        player.playNext(queued);
+        hear();
+        await tester.pump();
+        if (player.recommended.isNotEmpty) {
+          expect(player.queue[player.index + 1].mid, queued.mid);
+          await player.next();
+          expect(player.current!.mid, queued.mid);
+          await player.next();
+          expect(player.recommended, contains(player.current!.mid));
+          return;
+        }
+        // 插队的歌不数，放完它再往下
+        await player.next();
+        hear();
+        await tester.pump();
+        await player.next();
+      }
+    });
+
+    testWidgets('skipped-over ones are dropped', (tester) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      await tester.pump();
+      await untilRecs(tester, count: 2);
+      final i = player.index;
+      final first = player.queue[i + 1].mid;
+      final second = player.queue[i + 2].mid;
+      await player.playAt(i + 2);
+      expect(player.current!.mid, second);
+      expect(player.queue.map((s) => s.mid), isNot(contains(first)));
+      expect(player.recommended, {second});
+    });
+
+    testWidgets('dragged out of the play-next spot become ordinary songs', (
+      tester,
+    ) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      await tester.pump();
+      await untilRecs(tester);
+      final rec = player.queue[player.index + 1].mid;
+      player.moveQueue(player.index + 1, 0);
+      expect(player.recommended, isNot(contains(rec)));
+      await player.next();
+      await player.next();
+      expect(player.queue.map((s) => s.mid), contains(rec));
+    });
+
+    testWidgets('going back keeps the batch', (tester) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      await tester.pump();
+      await untilRecs(tester);
+      final seed = player.current!.mid;
+      final rec = player.queue[player.index + 1].mid;
+      // 放到 90% 时按上一首只会回到开头
+      engine.positionEvents.add(Duration.zero);
+      await player.previous();
+      expect(player.recommended, contains(rec));
+      await player.next();
+      expect(player.current!.mid, seed);
+      await player.next();
+      expect(player.current!.mid, rec);
+    });
+
+    testWidgets('removing the playing one keeps it out of the play log', (
+      tester,
+    ) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      while (!isRec(player.current!.mid)) {
+        await tester.pump();
+        await player.next();
+        hear();
+      }
+      final rec = player.current!.mid;
+      await player.removeAt(player.index);
+      await tester.pump();
+      expect(player.queue.map((s) => s.mid), isNot(contains(rec)));
+      expect(api.playLog.map((r) => r.mid), isNot(contains(rec)));
+    });
+
+    testWidgets('liked while playing goes into the play log', (tester) async {
+      create();
+      await player.playList(liked, 0, liked: true);
+      hear();
+      while (!isRec(player.current!.mid)) {
+        await tester.pump();
+        await player.next();
+        hear();
+      }
+      final rec = player.current!.mid;
+      likedNow.add(rec);
+      await player.next();
+      await tester.pump();
+      expect(api.playLog.map((r) => r.mid), contains(rec));
+    });
   });
 
   testWidgets('smart shuffle play starts the round with its first song', (

@@ -82,6 +82,7 @@ class _LocalPlayerController extends PlayerController {
         if (_holdGain) return;
         if (_playLog?.token == _token) _playLog!.advance(v);
         position.value = v;
+        _countAt(v);
         _fadePos = v;
         _fadeClock.reset();
         _setGain(_gainAt(v));
@@ -123,6 +124,14 @@ class _LocalPlayerController extends PlayerController {
     _restoredRadio = null;
     if (mode == PlayMode.shuffle && smartShuffle) _round.addAll(_restoredRound);
     _restoredRound = const [];
+    // 重启前插好、紧跟在当前这首后面的推荐歌按插队的放；隔开的是退回上一首留下的，不算
+    if (current != null) {
+      var end = index + 1;
+      while (end < queue.length && recommended.contains(queue[end].mid)) {
+        end++;
+      }
+      _pinnedNext = end - index - 1;
+    }
     if (volume != 100) unawaited(_player.setVolume(volume));
     if (floatOutput) _floatFilter = _applyFloatFilter();
     if (eqEnabled) _queueEq();
@@ -348,6 +357,7 @@ class _LocalPlayerController extends PlayerController {
     List<Song> songs,
     int? start, {
     bool picked = true,
+    bool liked = false,
   }) async {
     final token = _token;
     final request = ++_listRequest;
@@ -372,9 +382,15 @@ class _LocalPlayerController extends PlayerController {
     _finishPlay(interrupted: true);
     _radio = null;
     _history.clear();
+    _recentPlayed.clear();
     _skips.clear();
     _resetRound();
     _playingMid = null;
+    likedQueue = liked;
+    recommended = const {};
+    _untilRecommend = 0;
+    // 不然 current 会是新列表里同一位置的歌，被当成刚放过的
+    index = -1;
     queue = List.of(songs);
     if (queue.isEmpty) {
       _refreshDisplayMetadata();
@@ -397,6 +413,8 @@ class _LocalPlayerController extends PlayerController {
     _radio = fetch;
     _radioSource = source;
     _radioPages = 1;
+    likedQueue = false;
+    recommended = const {};
     queue = List.of(first);
     await _playAt(0);
   }
@@ -464,7 +482,7 @@ class _LocalPlayerController extends PlayerController {
       final playing = current?.mid;
       final build = _roundBuild ??= _newRound([
         for (final s in queue)
-          if (s.mid != playing) s,
+          if (s.mid != playing && !recommended.contains(s.mid)) s,
       ]);
       final order = await build;
       // 同时切歌的另一次已经放进去了，或者排的时候被作废了
@@ -480,8 +498,8 @@ class _LocalPlayerController extends PlayerController {
     }
   }
 
-  /// 把 [songs] 按播放记录排成新的一轮。
-  Future<List<String>> _newRound(List<Song> songs) async {
+  /// 按播放记录和最近下载打分；记录取不到就当没有。
+  Future<ShuffleScores> _scores() async {
     final now = DateTime.now();
     int daysAgo(int days) =>
         now.subtract(Duration(days: days)).millisecondsSinceEpoch ~/ 1000;
@@ -495,16 +513,261 @@ class _LocalPlayerController extends PlayerController {
     } catch (e) {
       debugPrint('play log unavailable: $e');
     }
-    final last = _history.reversed.take(5).toList().reversed;
+    return ShuffleScores(
+      log,
+      now: now,
+      isLiked: _isLiked,
+      newDownloads: downloads,
+    );
+  }
+
+  /// 刚放过的 [n] 首，从早到晚，不含正在放的。
+  List<Song> _lastPlayed(int n) {
     final byMid = {for (final s in queue) s.mid: s};
+    return [
+      for (final mid in _history.reversed.take(n).toList().reversed)
+        ?byMid[mid],
+    ];
+  }
+
+  /// 把 [songs] 按播放记录排成新的一轮。
+  Future<List<String>> _newRound(List<Song> songs) async {
+    final scores = await _scores();
+    final last = _history.reversed.take(5).toList().reversed;
     final order = shuffleRound(
       songs,
-      ShuffleScores(log, now: now, isLiked: _isLiked, newDownloads: downloads),
+      scores,
       avoidFirst: last.toSet(),
-      recent: [for (final mid in last) ?byMid[mid], ?current],
+      recent: _recentWith(_lastPlayed(5)),
       random: _random,
     );
     return [for (final s in order) s.mid];
+  }
+
+  /// 还要听几首喜欢的歌才插下一批推荐；0 是还没定，数下一首时随机定 1–3。
+  int _untilRecommend = 0;
+
+  /// 这次切歌放到 90% 时要数进 [_untilRecommend]（`_token`）。退回上一首、插队的歌和重启后接着放的不数。
+  int _countToken = -1;
+
+  /// 放到 90% 才算听过这首；没到就切掉的不数，也不拿来挑推荐。
+  void _countAt(Duration v) {
+    final d = _player.state.duration;
+    // 取新歌链接时旧歌还在放，它的进度不算
+    if (_countToken != _token || loading || d <= Duration.zero || v < d * 0.9) {
+      return;
+    }
+    _countToken = -1;
+    final song = current;
+    if (song != null) _countRecommend(song, _token);
+  }
+
+  /// 刚放过的 2 首，从早到晚。推荐歌放完就不在队列里了，避开同歌手要靠这里。
+  final _recentPlayed = <Song>[];
+
+  void _addRecentPlayed(Song song) {
+    _recentPlayed.add(song);
+    if (_recentPlayed.length > 2) _recentPlayed.removeAt(0);
+  }
+
+  /// [earlier] 加上 [_recentPlayed] 和正在放的，从早到晚，给隔开同歌手用。
+  List<Song> _recentWith(List<Song> earlier) {
+    final last = {for (final s in _recentPlayed) s.mid};
+    return [
+      for (final s in earlier)
+        if (!last.contains(s.mid)) s,
+      ..._recentPlayed,
+      ?current,
+    ];
+  }
+
+  /// 这次打开应用后推过的，不再推。
+  final _pushed = <String>{};
+
+  bool get _recommending =>
+      recommendInLiked &&
+      likedQueue &&
+      _radio == null &&
+      mode != PlayMode.repeatOne &&
+      _auth.loggedIn;
+
+  /// 放过的推荐歌从队列里拿掉，[target] 前面跳过的也拿掉。换到的不是推荐歌、不在“下一首播放”里、
+  /// 后面也没紧跟着推荐时，后面没轮到的也拿掉：那是点了别的歌，这批推荐作废。[keep]（退回上一首）时
+  /// 都留着，退回去可能绕到了队尾。收藏了的留下当普通的歌。返回 [target] 的新下标和它后面插队的首数：紧跟在它后面的
+  /// 推荐是它那一批，也算插队。
+  (int, int) _dropRecommendations(
+    int target, {
+    required int pinnedNext,
+    bool keep = false,
+  }) {
+    if (recommended.isEmpty) return (target, pinnedNext);
+    var end = target + 1;
+    while (end < queue.length && recommended.contains(queue[end].mid)) {
+      end++;
+    }
+    final dropUpcoming =
+        !keep &&
+        pinnedNext == 0 &&
+        end == target + 1 &&
+        !recommended.contains(queue[target].mid);
+    final kept = <Song>[];
+    final left = <String>{};
+    var t = target;
+    var batch = 0;
+    for (var j = 0; j < queue.length; j++) {
+      final s = queue[j];
+      if (j == target ||
+          !recommended.contains(s.mid) ||
+          (_isLiked?.call(s) ?? false)) {
+        kept.add(s);
+      } else if (keep || (j > target && j != index && !dropUpcoming)) {
+        kept.add(s);
+        left.add(s.mid);
+      } else {
+        if (j < target) t--;
+        continue;
+      }
+      if (j > target && j < end) batch++;
+    }
+    final next = queue[target];
+    if (recommended.contains(next.mid) && !(_isLiked?.call(next) ?? false)) {
+      left.add(next.mid);
+    }
+    if (kept.length != queue.length) queue = kept;
+    recommended = left;
+    return (t, pinnedNext > 0 ? pinnedNext : batch);
+  }
+
+  /// 一首喜欢的歌听到 90% 时数一下，到数了就按它挑推荐插到它后面。
+  void _countRecommend(Song song, int token) {
+    if (!_recommending ||
+        recommended.contains(song.mid) ||
+        !(_isLiked?.call(song) ?? true)) {
+      return;
+    }
+    // 后面还排着上一批没放的（重启前或重放这首前插好的），这首不数
+    if (queue
+        .skip(index + 1)
+        .take(_pinnedNext)
+        .any((s) => recommended.contains(s.mid))) {
+      return;
+    }
+    if (_untilRecommend <= 0) _untilRecommend = 1 + _random.nextInt(3);
+    if (--_untilRecommend > 0) return;
+    unawaited(_insertRecommendations(song, token));
+  }
+
+  Future<void> _insertRecommendations(Song seed, int token) async {
+    final count = 1 + _random.nextInt(2);
+    final picks = mode == PlayMode.shuffle && smartShuffle
+        ? await _scoredRecommendations(seed, count)
+        : await _similarRecommendations(seed, count);
+    // 挑的时候切了歌、关了开关，或者队列里已经有了
+    if (token != _token || !_recommending) return;
+    final known = {for (final s in queue) s.mid};
+    final add = [
+      for (final s in picks)
+        if (known.add(s.mid)) s,
+    ];
+    if (add.isEmpty) return;
+    // 排在用户点的“下一首播放”后面
+    final at = index + 1 + _pinnedNext;
+    queue = [...queue.take(at), ...add, ...queue.skip(at)];
+    _pinnedNext += add.length;
+    recommended = {...recommended, for (final s in add) s.mid};
+    _pushed.addAll(add.map((s) => s.mid));
+    _saveSession();
+    notifyListeners();
+  }
+
+  Future<List<Song>> _similarTo(Song seed) async {
+    if (isLocalSong(seed)) return const [];
+    try {
+      return await api.getSimilarSongs(songId: seed.id);
+    } catch (e) {
+      debugPrint('similar songs unavailable: $e');
+      return const [];
+    }
+  }
+
+  Future<List<Song>> _guessYouLike() async {
+    try {
+      return await api.getGuessYouLike();
+    } catch (e) {
+      debugPrint('guess you like unavailable: $e');
+      return const [];
+    }
+  }
+
+  /// 能推的：没收藏、不在队列里、这次没推过，也不和前 3 首同歌手。
+  bool Function(Song) _recommendable() {
+    final known = {for (final s in queue) s.mid, ..._pushed};
+    final singers = {
+      for (final s in [..._recentPlayed, ?current])
+        for (final g in s.singers)
+          if (g.mid.isNotEmpty) g.mid,
+    };
+    return (s) =>
+        !known.contains(s.mid) &&
+        !(_isLiked?.call(s) ?? false) &&
+        !s.singers.any((g) => singers.contains(g.mid));
+  }
+
+  /// 从 [from] 里按顺序取够 [count] 首，两首推荐也不同歌手。
+  static void _take(List<Song> picks, Iterable<Song> from, int count) {
+    for (final s in from) {
+      if (picks.length >= count) return;
+      if (picks.any(
+        (p) =>
+            p.mid == s.mid ||
+            p.singers.any(
+              (g) => g.mid.isNotEmpty && s.singers.any((h) => h.mid == g.mid),
+            ),
+      )) {
+        continue;
+      }
+      picks.add(s);
+    }
+  }
+
+  /// 只开推荐：相似歌曲前 5 首里随机挑，不够再用猜你喜欢补。
+  Future<List<Song>> _similarRecommendations(Song seed, int count) async {
+    final ok = _recommendable();
+    final pool = (await _similarTo(seed)).where(ok).take(5).toList()
+      ..shuffle(_random);
+    final picks = <Song>[];
+    _take(picks, pool, count);
+    if (picks.length < count) {
+      _take(picks, (await _guessYouLike()).where(ok), count);
+    }
+    return picks;
+  }
+
+  /// 智能随机也开着：相似歌曲和猜你喜欢合在一起，按播放记录排一遍取前面的。
+  Future<List<Song>> _scoredRecommendations(Song seed, int count) async {
+    final (similar, guess, scores) = await (
+      _similarTo(seed),
+      _guessYouLike(),
+      _scores(),
+    ).wait;
+    final ok = _recommendable();
+    final seen = <String>{};
+    final pool = [
+      for (final s in [...similar, ...guess])
+        if (ok(s) && seen.add(s.mid)) s,
+    ];
+    final picks = <Song>[];
+    _take(
+      picks,
+      shuffleRound(
+        pool,
+        scores,
+        recent: _recentWith(const []),
+        random: _random,
+      ),
+      count,
+    );
+    return picks;
   }
 
   _PlayLog? _playLog;
@@ -517,7 +780,13 @@ class _LocalPlayerController extends PlayerController {
   }) async {
     final log = _playLog;
     _playLog = null;
-    if (log == null || !log.started) return;
+    // 推荐歌不算进智能随机的分数，放的时候收藏了的算
+    if (log == null ||
+        !log.started ||
+        (recommended.contains(log.song.mid) &&
+            !(_isLiked?.call(log.song) ?? false))) {
+      return;
+    }
     if (interrupted &&
         !completed &&
         log.heard.inSeconds < smartShuffleEarlySkipSecs) {
@@ -605,6 +874,13 @@ class _LocalPlayerController extends PlayerController {
     if (i < 0 || i >= queue.length) return;
     final removingCurrent = i == index;
     if (i > index && i <= index + _pinnedNext) _pinnedNext--;
+    final removed = queue[i];
+    // 删完 current 就是下一首了，这里先记上
+    if (removingCurrent) _addRecentPlayed(removed);
+    // 正在放的留到切走时由 _playAt 拿掉，不然这次播放会被记进播放记录
+    if (!removingCurrent && recommended.contains(removed.mid)) {
+      recommended = {...recommended}..remove(removed.mid);
+    }
     final (q, n) = removeFromQueue(queue, index, i);
     queue = q;
     if (q.isEmpty) {
@@ -615,6 +891,8 @@ class _LocalPlayerController extends PlayerController {
       _radio = null;
       _pinnedNext = 0;
       _restored = false;
+      likedQueue = false;
+      recommended = const {};
       index = -1;
       playing = false;
       loading = false;
@@ -647,10 +925,21 @@ class _LocalPlayerController extends PlayerController {
         to >= queue.length) {
       return;
     }
+    final p = _pinnedNext;
+    final movingCurrent = from == index;
+    final wasPinned = from > index && from <= index + p;
     final (q, n) = moveInQueue(queue, index, from, to);
+    final pinned = !movingCurrent && to > n && to <= n + p;
     queue = q;
     index = n;
+    if (wasPinned && !pinned) _pinnedNext--;
+    if (!wasPinned && pinned) _pinnedNext++;
     _pinnedNext = min(_pinnedNext, queue.length - 1 - index);
+    // 拖出插队的位置就当普通的歌，不然轮不到它就被当成跳过的拿掉了
+    final mid = q[to].mid;
+    if (!pinned && !movingCurrent && recommended.contains(mid)) {
+      recommended = {...recommended}..remove(mid);
+    }
     _saveSession();
     notifyListeners();
   }
@@ -662,9 +951,20 @@ class _LocalPlayerController extends PlayerController {
     Duration? start,
     bool record = true,
     bool picked = false,
+    bool count = true,
+    bool keepRecommended = false,
   }) async {
     if (i < 0 || i >= queue.length) return;
     _finishPlay();
+    final leaving = current;
+    if (leaving != null && leaving.mid != queue[i].mid) {
+      _addRecentPlayed(leaving);
+    }
+    (i, pinnedNext) = _dropRecommendations(
+      i,
+      pinnedNext: pinnedNext,
+      keep: keepRecommended,
+    );
     final mid = queue[i].mid;
     _round.remove(mid);
     // 放失败被跳过的歌不记
@@ -702,6 +1002,7 @@ class _LocalPlayerController extends PlayerController {
     notifyListeners();
 
     final song = queue[i];
+    _countToken = count ? token : -1;
     // 电台快放完时提前取下一批，切歌时不用等
     if (_radio != null && i >= queue.length - 2) unawaited(_extendRadio());
     try {
@@ -740,7 +1041,13 @@ class _LocalPlayerController extends PlayerController {
         smartShuffle) {
       i = await _nextInRound() ?? (index + 1) % queue.length;
     }
-    await _playAt(i, skipped: _skipped + 1);
+    // 跳到的是插队的歌时接着按插队的放
+    await _playAt(
+      i,
+      skipped: _skipped + 1,
+      pinnedNext: max(0, _pinnedNext - 1),
+      count: _pinnedNext == 0,
+    );
     return true;
   }
 
@@ -912,7 +1219,12 @@ class _LocalPlayerController extends PlayerController {
       return;
     }
     if (_pinnedNext > 0 && index + 1 < queue.length) {
-      await _playAt(index + 1, pinnedNext: _pinnedNext - 1, picked: true);
+      await _playAt(
+        index + 1,
+        pinnedNext: _pinnedNext - 1,
+        picked: true,
+        count: false,
+      );
     } else if (mode == PlayMode.shuffle && queue.length > 1 && smartShuffle) {
       final i = await _nextInRound();
       // 排的时候换了模式或关了智能随机，按现在的设置重新选
@@ -957,7 +1269,7 @@ class _LocalPlayerController extends PlayerController {
       final mid = queue[index].mid;
       if (!_round.contains(mid)) _round.insert(0, mid);
     }
-    await _playAt(i, record: record);
+    await _playAt(i, record: record, count: false, keepRecommended: true);
   }
 
   @override
@@ -965,7 +1277,15 @@ class _LocalPlayerController extends PlayerController {
 
   @override
   Future<void> play() async {
-    if (_restored) return _playAt(index, start: _restoredStart);
+    if (_restored) {
+      // 重启前已经数过这首
+      return _playAt(
+        index,
+        start: _restoredStart,
+        pinnedNext: _pinnedNext,
+        count: false,
+      );
+    }
     // 定时停在一首的开头后又接着放，这一遍另记
     if (_playLog == null && current != null) {
       _playLog = _PlayLog(
@@ -1008,7 +1328,9 @@ class _LocalPlayerController extends PlayerController {
 
   @override
   Future<void> seek(Duration d) async {
-    if (_restored) return _playAt(index, start: d);
+    if (_restored) {
+      return _playAt(index, start: d, pinnedNext: _pinnedNext, count: false);
+    }
     return _player.seek(d);
   }
 
@@ -1055,6 +1377,39 @@ class _LocalPlayerController extends PlayerController {
     _resetRound();
     api.setPref(key: PlayerController._smartShuffleKey, value: '$v');
     _saveSession();
+    notifyListeners();
+  }
+
+  /// 关掉时拿掉没轮到的推荐歌，收藏了的留下；正在放的放完再拿掉。
+  @override
+  void setRecommendInLiked(bool v) {
+    recommendInLiked = v;
+    api.setPref(key: PlayerController._recommendKey, value: '$v');
+    if (!v && recommended.isNotEmpty) {
+      final playing = current?.mid;
+      var before = 0;
+      var pinned = 0;
+      final keep = <Song>[];
+      for (var j = 0; j < queue.length; j++) {
+        final s = queue[j];
+        if (j == index ||
+            !recommended.contains(s.mid) ||
+            (_isLiked?.call(s) ?? false)) {
+          keep.add(s);
+        } else if (j < index) {
+          before++;
+        } else if (j <= index + _pinnedNext) {
+          pinned++;
+        }
+      }
+      queue = keep;
+      index -= before;
+      _pinnedNext -= pinned;
+      recommended = {
+        if (playing != null && recommended.contains(playing)) playing,
+      };
+      _saveSession();
+    }
     notifyListeners();
   }
 

@@ -193,6 +193,7 @@ class _PlaybackServer {
           _songs(args[0]),
           args[1] as int?,
           picked: args[2] as bool,
+          liked: args[3] as bool,
         );
       case PlaybackOp.playRadio:
         final args = argument as List<Object?>;
@@ -251,6 +252,8 @@ class _PlaybackServer {
         player.setNormalizeVolume(argument as bool);
       case PlaybackOp.smartShuffle:
         player.setSmartShuffle(argument as bool);
+      case PlaybackOp.recommendInLiked:
+        player.setRecommendInLiked(argument as bool);
       case PlaybackOp.eqEnabled:
         player.setEqEnabled(argument as bool);
       case PlaybackOp.eqBands:

@@ -30,6 +30,7 @@ enum PlaybackOp {
   floatOutput,
   normalizeVolume,
   smartShuffle,
+  recommendInLiked,
   eqEnabled,
   eqBands,
   volume,
@@ -71,6 +72,8 @@ PlaybackMessage encodePlayerState(
   'floatOutput': player.floatOutput,
   'normalizeVolume': player.normalizeVolume,
   'smartShuffle': player.smartShuffle,
+  'recommendInLiked': player.recommendInLiked,
+  'recommended': player.recommended.toList(),
   'eqEnabled': player.eqEnabled,
   'eqBands': player.eqBands,
   'error': encodePlayerError(player.error),
@@ -104,6 +107,11 @@ void decodePlayerState(PlayerController player, PlaybackMessage message) {
   player.floatOutput = message['floatOutput'] as bool;
   player.normalizeVolume = message['normalizeVolume'] as bool;
   player.smartShuffle = message['smartShuffle'] as bool;
+  player.recommendInLiked = message['recommendInLiked'] as bool;
+  final recommended = Set<String>.from(message['recommended'] as List<Object?>);
+  if (!setEquals(recommended, player.recommended)) {
+    player.recommended = recommended;
+  }
   player.eqEnabled = message['eqEnabled'] as bool;
   final eqBands = decodeEqBands(message['eqBands']);
   // 没变就留着原来的 List，界面按引用 select 就不会每条消息都重建

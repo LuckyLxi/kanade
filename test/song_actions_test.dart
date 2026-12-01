@@ -86,6 +86,7 @@ class _Player extends ChangeNotifier implements PlayerController {
     List<Song> songs,
     int? start, {
     bool picked = true,
+    bool liked = false,
   }) async {
     played = songs;
     this.start = start;

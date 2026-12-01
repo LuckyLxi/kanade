@@ -748,6 +748,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get smartShuffleHint => '随机播放时按你的收听习惯挑歌';
 
   @override
+  String get recommendInLiked => '推荐插播';
+
+  @override
+  String get recommendInLikedHint => '播放我喜欢时，不时插入一两首你可能喜欢的歌';
+
+  @override
+  String get recommendedSong => '推荐';
+
+  @override
   String get floatOutput => '32 位浮点输出';
 
   @override

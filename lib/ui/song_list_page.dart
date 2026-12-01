@@ -401,6 +401,7 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
           rank: widget.ranked ? _songs.indexOf(song) + 1 : null,
           // “我喜欢”里不给删，取消喜欢就行
           onRemove: onEdit != null ? () => _remove(song) : null,
+          liked: _library != null,
         ),
       );
     }
@@ -492,9 +493,13 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        onPressed: () => context
-                            .read<PlayerController>()
-                            .playList(shown, 0, picked: false),
+                        onPressed: () =>
+                            context.read<PlayerController>().playList(
+                              shown,
+                              0,
+                              picked: false,
+                              liked: _library != null,
+                            ),
                         icon: const Icon(Icons.play_arrow_rounded, size: 18),
                         label: Text(l.playFiltered(shown.length)),
                       ),
@@ -774,7 +779,7 @@ class _ActionsState extends State<_Actions> {
     final songs = widget.songs;
     final p = context.read<PlayerController>();
     p.setMode(PlayMode.shuffle);
-    p.playList(songs, null);
+    p.playList(songs, null, liked: widget.liked);
   }
 
   @override
@@ -863,6 +868,7 @@ class _ActionsState extends State<_Actions> {
                         songs,
                         0,
                         picked: false,
+                        liked: widget.liked,
                       ),
                 icon: const Icon(Icons.play_arrow_rounded, size: 32),
               ),

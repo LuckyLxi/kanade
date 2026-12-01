@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
+import '../library/library_controller.dart';
 import '../player/player_controller.dart';
 import '../src/rust/api/types.dart';
 import 'widgets.dart';
@@ -79,6 +80,7 @@ class QueueList extends StatelessWidget {
         current: i == p.index,
         played: i < p.index,
         playing: p.playing,
+        recommended: p.recommended.contains(p.queue[i].mid),
         onTap: () => p.playAt(i),
         onRemove: () => p.removeAt(i),
         onHandleDown: onHandleDown,
@@ -106,6 +108,7 @@ class QueueTile extends StatefulWidget {
     required this.onTap,
     required this.onRemove,
     this.onHandleDown,
+    this.recommended = false,
   });
 
   final int index;
@@ -114,6 +117,9 @@ class QueueTile extends StatefulWidget {
   final bool current;
   final bool played;
   final bool playing;
+
+  /// 放“我喜欢”时插进来的推荐歌，收藏了就不再标。
+  final bool recommended;
   final VoidCallback onTap;
   final VoidCallback onRemove;
   final VoidCallback? onHandleDown;
@@ -136,6 +142,19 @@ class _QueueTileState extends State<QueueTile> {
     // 已播放的歌用颜色变淡，不用 Opacity 图层
     final fg = widget.played ? 0.45 : 1.0;
     final actionColor = color.withValues(alpha: 0.6);
+    final recommended =
+        widget.recommended &&
+        !context.select<LibraryController, bool>((l) => l.isLiked(song));
+    final title = Text(
+      song.name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 15,
+        fontWeight: widget.current ? FontWeight.w800 : FontWeight.w600,
+        color: color.withValues(alpha: fg),
+      ),
+    );
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -192,18 +211,23 @@ class _QueueTileState extends State<QueueTile> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
-                        song.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: widget.current
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          color: color.withValues(alpha: fg),
-                        ),
-                      ),
+                      if (recommended)
+                        Row(
+                          children: [
+                            Tooltip(
+                              message: l.recommendedSong,
+                              child: Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 14,
+                                color: color.withValues(alpha: fg),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(child: title),
+                          ],
+                        )
+                      else
+                        title,
                       Text(
                         singerNames(song),
                         maxLines: 1,

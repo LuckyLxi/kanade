@@ -1431,6 +1431,24 @@ abstract class AppLocalizations {
   /// **'随机播放时按你的收听习惯挑歌'**
   String get smartShuffleHint;
 
+  /// No description provided for @recommendInLiked.
+  ///
+  /// In zh, this message translates to:
+  /// **'推荐插播'**
+  String get recommendInLiked;
+
+  /// No description provided for @recommendInLikedHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放我喜欢时，不时插入一两首你可能喜欢的歌'**
+  String get recommendInLikedHint;
+
+  /// No description provided for @recommendedSong.
+  ///
+  /// In zh, this message translates to:
+  /// **'推荐'**
+  String get recommendedSong;
+
   /// No description provided for @floatOutput.
   ///
   /// In zh, this message translates to:

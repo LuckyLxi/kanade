@@ -38,6 +38,9 @@ class _Player extends ChangeNotifier implements PlayerController {
   bool playing = false;
 
   @override
+  Set<String> recommended = const {};
+
+  @override
   Song? get current => index >= 0 ? queue[index] : null;
 
   @override
