@@ -209,7 +209,13 @@ class _PlaybackServer {
       case PlaybackOp.playAt:
         await player.playAt(argument as int);
       case PlaybackOp.removeAt:
-        await player.removeAt(argument as int);
+        // 删掉正在放的歌要等下一首加载完才结束，队列这时已经改好推出去了：
+        // 先回复，界面收到回复就放开队列（加载失败由播放器自己记成 error）
+        unawaited(
+          player
+              .removeAt(argument as int)
+              .catchError((Object e) => debugPrint('removeAt failed: $e')),
+        );
       case PlaybackOp.moveQueue:
         final args = argument as List<Object?>;
         player.moveQueue(args[0] as int, args[1] as int);
@@ -263,6 +269,8 @@ class _PlaybackServer {
           songFromJson(args[0] as Map<String, dynamic>),
           args[1] as bool,
         );
+      case PlaybackOp.likedIds:
+        library.replaceLiked((argument as List<Object?>).cast<int>());
       case PlaybackOp.cacheInfo:
         final info = await player.audioCacheInfo();
         return [info.limitMb, info.bytes];

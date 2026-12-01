@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
 import 'package:flutter_test/flutter_test.dart';
@@ -111,6 +112,23 @@ class _Api implements RustLibApi {
   Future<void> crateApiMusicRecordPlay({required PlayRecord record}) async {
     if (failRecord) throw StateError('db locked');
     playLog.add(record);
+  }
+
+  @override
+  Future<void> crateApiMusicSetSongLiked({
+    required int songId,
+    required bool liked,
+  }) async {}
+
+  /// 设了就当作拉到的红心列表，没设就当拉取失败。
+  List<int>? likedSongIds;
+
+  /// 设了就等它完成才回红心列表。
+  Completer<void>? likedReply;
+  @override
+  Future<Int64List> crateApiMusicGetLikedSongIds() async {
+    await likedReply?.future;
+    return Int64List.fromList(likedSongIds ?? (throw StateError('offline')));
   }
 
   bool failRecord = false;
@@ -227,7 +245,14 @@ class _Connection implements AndroidPlaybackConnection {
   final _updates = StreamController<PlaybackMessage>.broadcast(sync: true);
   final _restarts = StreamController<void>.broadcast(sync: true);
   final calls = <(String, Object?)>[];
+
+  /// 设了就等它完成才回复。
+  Completer<void>? reply;
+
+  /// 设了就以它失败回复。
+  Object? failure;
   void update(PlaybackMessage message) => _updates.add(message);
+  void restart() => _restarts.add(null);
   bool get listened => _updates.hasListener || _restarts.hasListener;
   @override
   Stream<PlaybackMessage> get state => _updates.stream;
@@ -240,6 +265,8 @@ class _Connection implements AndroidPlaybackConnection {
   @override
   Future<Object?> call(PlaybackOp op, [Object? argument]) async {
     calls.add((op.name, argument));
+    await reply?.future;
+    if (failure case final failure?) throw failure;
     return null;
   }
 
@@ -551,6 +578,362 @@ void main() {
     library.dispose();
     locale.dispose();
     auth.dispose();
+  });
+
+  testWidgets('remote syncs likes both ways', (tester) async {
+    final auth = AuthController(watchSession: false)
+      ..user = const UserInfo(uin: '1', nickname: '', avatarUrl: '');
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    final queue = [_song(1), _song(2), _song(3)];
+    connection.update({..._snapshot(queue, 0), 'liked': false});
+    // 界面在后台时切到了第二首、在通知栏点了红心，回来收到的快照照收
+    connection.update({..._snapshot(queue, 1), 'liked': true});
+    expect(library.isLiked(_song(2)), isTrue);
+    // 界面上给没在放的第三首点红心，马上告诉播放进程
+    connection
+      ..calls.clear()
+      ..reply = Completer();
+    await library.toggleLike(_song(3));
+    expect(connection.calls.single.$1, 'like');
+    expect(connection.calls.single.$2, [songToJson(_song(3)), true]);
+    // 回复之前推来的快照可能是改动前的，红心不照收
+    connection.update({..._snapshot(queue, 1), 'liked': false});
+    expect(library.isLiked(_song(2)), isTrue);
+    connection.reply!.complete();
+    await tester.pump();
+    connection.update({..._snapshot(queue, 1), 'liked': false});
+    expect(library.isLiked(_song(2)), isFalse);
+  });
+
+  testWidgets('remote ignores the old like after removing the current song', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false)
+      ..user = const UserInfo(uin: '1', nickname: '', avatarUrl: '');
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    connection.update({
+      ..._snapshot([_song(1), _song(2)], 0),
+      'liked': true,
+    });
+    unawaited(player.removeAt(0));
+    expect(player.current?.mid, 'm2');
+    // 播放进程删之前推来的：index 和红心都是第一首的
+    connection.update({
+      ..._snapshot([_song(1), _song(2)], 0),
+      'liked': true,
+    });
+    expect(player.current?.mid, 'm2');
+    expect(library.isLiked(_song(2)), isFalse);
+    connection.update({
+      ..._snapshot([_song(2)], 0),
+      'liked': false,
+    });
+    await tester.pump();
+    expect(player.queue.map((s) => s.mid), ['m2']);
+    expect(library.isLiked(_song(1)), isTrue);
+    expect(library.isLiked(_song(2)), isFalse);
+  });
+
+  testWidgets('remote hands the reloaded liked list to playback', (
+    tester,
+  ) async {
+    api.likedSongIds = [2, 3];
+    addTearDown(() => api.likedSongIds = null);
+    final auth = AuthController(watchSession: false)
+      ..user = const UserInfo(uin: '1', nickname: '', avatarUrl: '');
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection()..reply = Completer();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    await tester.pump();
+    expect(connection.calls.single.$1, 'likedIds');
+    expect(connection.calls.single.$2, [2, 3]);
+    // 播放进程收下整份之前推来的快照，红心不照收
+    connection.update({
+      ..._snapshot([_song(2)], 0),
+      'liked': false,
+    });
+    expect(library.isLiked(_song(2)), isTrue);
+    connection.reply!.complete();
+    await tester.pump();
+    connection.update({
+      ..._snapshot([_song(2)], 0),
+      'liked': true,
+    });
+    expect(library.isLiked(_song(2)), isTrue);
+  });
+
+  testWidgets('remote restores the playback queue when a move fails', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    final queue = [_song(1), _song(2), _song(3)];
+    connection.update(_snapshot(queue, 0));
+    // 最近一条不带队列
+    connection.update(_snapshot(queue, 0)..remove('queue'));
+    connection.failure = StateError('Playback service disconnected');
+    player.moveQueue(0, 2);
+    expect(player.queue.map((s) => s.mid), ['m2', 'm3', 'm1']);
+    await tester.pump();
+    expect(player.queue.map((s) => s.mid), ['m1', 'm2', 'm3']);
+    expect(player.current?.mid, 'm1');
+  });
+
+  testWidgets('remote shows the next song loading after removing the current', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection()..reply = Completer();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    final first = {
+      ..._snapshot([_song(1), _song(2)], 0),
+      'duration': 300000,
+      'actualQuality': 'lossless',
+    };
+    connection
+      ..update(first)
+      ..update({'position': 60000});
+    unawaited(player.removeAt(0));
+    void expectNextLoading() {
+      expect(player.current?.mid, 'm2');
+      expect(player.duration, const Duration(seconds: 200));
+      expect(player.actualQuality, isNull);
+      expect(player.loading, isTrue);
+      expect(player.position.value, Duration.zero);
+    }
+
+    expectNextLoading();
+    // 播放进程删之前推来的还是第一首的
+    connection
+      ..update(first)
+      ..update({'position': 61000});
+    expectNextLoading();
+    connection.update({
+      ..._snapshot([_song(2)], 0),
+      'loading': true,
+    });
+    connection.reply!.complete();
+    await tester.pump();
+    expect(player.queue.map((s) => s.mid), ['m2']);
+    expectNextLoading();
+  });
+
+  testWidgets('remote keeps optimistic changes over stale snapshots', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    final queue = [_song(1), _song(2), _song(3)];
+    connection.update(_snapshot(queue, 0));
+    player.moveQueue(0, 2);
+    final local = player.queue;
+    player.setMode(PlayMode.shuffle);
+    // 挪动不换当前这首，进度照收
+    connection.update({'position': 5000});
+    expect(player.position.value, const Duration(seconds: 5));
+    // 播放进程处理这两条命令之前推来的快照：带旧队列的、不带队列 index 对着旧队列的
+    connection.update(_snapshot(queue, 0));
+    final stale = _snapshot(queue, 0)..remove('queue');
+    connection.update(stale);
+    expect(player.queue.map((s) => s.mid), ['m2', 'm3', 'm1']);
+    expect(player.current?.mid, 'm1');
+    expect(player.mode, PlayMode.shuffle);
+    // 处理完推来带新队列的快照，接着放到了第三首；回复之前都留着界面的
+    final moved = [_song(2), _song(3), _song(1)];
+    connection.update({..._snapshot(moved, 2), 'mode': 'shuffle'});
+    connection.update(
+      {..._snapshot(moved, 1), 'mode': 'shuffle'}..remove('queue'),
+    );
+    expect(player.current?.mid, 'm1');
+    // 收到回复后按最近的快照套一次，之后的快照照收
+    await tester.pump();
+    expect(player.queue, same(local));
+    expect(player.current?.mid, 'm3');
+    expect(player.mode, PlayMode.shuffle);
+    connection.update(stale);
+    expect(player.mode, PlayMode.sequence);
+  });
+
+  testWidgets('remote keeps a change whose reply comes while unwatched', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    connection.update(_snapshot([_song(1)], 0));
+    connection.reply = Completer();
+    player.setMode(PlayMode.shuffle);
+    // 切到后台后播放进程不推快照，手上那条是改动前的
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    connection.reply!.complete();
+    await tester.pump();
+    expect(player.mode, PlayMode.shuffle);
+  });
+
+  testWidgets('remote resends the liked list after a failure or restart', (
+    tester,
+  ) async {
+    api.likedSongIds = [2, 3];
+    addTearDown(() => api.likedSongIds = null);
+    final auth = AuthController(watchSession: false)
+      ..user = const UserInfo(uin: '1', nickname: '', avatarUrl: '');
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection()..failure = StateError('offline');
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    await tester.pump();
+    expect(connection.calls.where((c) => c.$1 == 'likedIds'), hasLength(1));
+    // 没送到的下次连上时补交
+    connection.failure = null;
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(connection.calls.where((c) => c.$1 == 'likedIds'), hasLength(2));
+    connection.restart();
+    await tester.pump();
+    expect(connection.calls.where((c) => c.$1 == 'likedIds'), hasLength(3));
+    expect(connection.calls.last.$2, [2, 3]);
+  });
+
+  testWidgets(
+    'remote does not resend a liked list from before an account change',
+    (tester) async {
+      api.likedSongIds = [2, 3];
+      addTearDown(() => api.likedSongIds = null);
+      final auth = AuthController(watchSession: false)
+        ..user = const UserInfo(uin: '1', nickname: '', avatarUrl: '');
+      final library = LibraryController(auth);
+      final locale = LocaleController();
+      final connection = _Connection()..reply = Completer();
+      final player = PlayerController.android(
+        auth,
+        library,
+        locale,
+        connection,
+      );
+      addTearDown(() {
+        player.dispose();
+        library.dispose();
+        locale.dispose();
+        auth.dispose();
+      });
+      await tester.pump();
+      expect(connection.calls.single.$1, 'likedIds');
+      // 送出去的整份在换账号之后才失败
+      auth.reloadSession();
+      connection.failure = StateError('Playback service disconnected');
+      connection.reply!.complete();
+      await tester.pump();
+      connection.failure = null;
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(connection.calls.where((c) => c.$1 == 'likedIds'), hasLength(1));
+    },
+  );
+
+  testWidgets('library drops a liked list fetched for the previous account', (
+    tester,
+  ) async {
+    api
+      ..likedSongIds = [2, 3]
+      ..likedReply = Completer();
+    addTearDown(() {
+      api
+        ..likedSongIds = null
+        ..likedReply = null;
+    });
+    final auth = AuthController(watchSession: false)
+      ..user = const UserInfo(uin: '1', nickname: '', avatarUrl: '');
+    final library = LibraryController(auth);
+    final locale = LocaleController();
+    final connection = _Connection();
+    final player = PlayerController.android(auth, library, locale, connection);
+    addTearDown(() {
+      player.dispose();
+      library.dispose();
+      locale.dispose();
+      auth.dispose();
+    });
+    auth.reloadSession();
+    api.likedReply!.complete();
+    await tester.pump();
+    expect(library.likedCount, 0);
+    expect(connection.calls.where((c) => c.$1 == 'likedIds'), isEmpty);
   });
 
   testWidgets('player state survives the snapshot round trip', (tester) async {

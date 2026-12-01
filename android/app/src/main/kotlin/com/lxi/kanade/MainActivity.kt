@@ -1,5 +1,6 @@
 package com.lxi.kanade
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
@@ -205,11 +206,16 @@ class MainActivity : AudioServiceActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kanade/playback").setMethodCallHandler { call, result ->
             when (call.method) {
-                // 播放进程被系统单独杀掉时，绑定不会把它拉回来
+                // 播放进程被系统单独杀掉时，绑定不会把它拉回来。
+                // ifStopped：首次启动只是慢的话进程已经在了，别把绑定的服务变成启动的，界面走后它会一直留着
                 "start" -> result.success(
                     try {
-                        startService(Intent(this, AudioService::class.java))
-                        true
+                        if (call.argument<Boolean>("ifStopped") == true && playbackRunning()) {
+                            false
+                        } else {
+                            startService(Intent(this, AudioService::class.java))
+                            true
+                        }
                     } catch (_: Exception) {
                         false
                     },
@@ -268,6 +274,10 @@ class MainActivity : AudioServiceActivity() {
             }
         }
     }
+
+    private fun playbackRunning(): Boolean =
+        getSystemService(ActivityManager::class.java).runningAppProcesses
+            ?.any { it.processName == "$packageName:playback" } == true
 
     companion object {
         private const val REQUEST_CAPTURE = 7301

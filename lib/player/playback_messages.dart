@@ -37,6 +37,7 @@ enum PlaybackOp {
   auth,
   locale,
   like,
+  likedIds,
   cacheInfo,
   cacheLimit,
   clearAudioCache,

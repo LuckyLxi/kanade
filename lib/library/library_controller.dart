@@ -26,10 +26,33 @@ class LibraryController extends ChangeNotifier {
   Stream<Song> get songLiked => _songLiked.stream;
   final _songLiked = StreamController<Song>.broadcast(sync: true);
 
+  /// 在这个进程里提交成功的红心改动，不含 [updateLiked] 收到的；安卓界面进程拿它告诉播放进程。
+  Stream<(Song, bool)> get likeChanged => _likeChanged.stream;
+  final _likeChanged = StreamController<(Song, bool)>.broadcast(sync: true);
+
   bool _like(Song s) {
     final added = _liked.add(s.id.toInt());
     if (added) _songLiked.add(s);
     return added;
+  }
+
+  /// 重新拉到整份红心列表后发出；安卓界面进程拿它把整份交给播放进程。
+  Stream<void> get likedLoaded => _likedLoaded.stream;
+  final _likedLoaded = StreamController<void>.broadcast(sync: true);
+
+  List<int> get likedIds => _liked.toList();
+
+  /// 播放进程收到界面进程拉到的整份红心列表，它自己没拉到时快照里的红心也不会错。
+  void replaceLiked(Iterable<int> ids) {
+    _liked = ids.toSet();
+    notifyListeners();
+  }
+
+  void _setLiked(Song s, bool liked) {
+    // 提交途中被 dispose 了
+    if (_likeChanged.isClosed) return;
+    liked ? _like(s) : _liked.remove(s.id.toInt());
+    _likeChanged.add((s, liked));
   }
 
   void updateLiked(Song song, bool liked) {
@@ -44,7 +67,11 @@ class LibraryController extends ChangeNotifier {
 
   bool isPending(Song s) => _pending.contains(s.id.toInt());
 
+  /// 登录状态每变一次加一，之前发出的红心请求回来时不再算数。
+  int _authGeneration = 0;
+
   void _onAuthChanged() {
+    _authGeneration++;
     _liked = {};
     _loadingPlaylists = null;
     notifyListeners();
@@ -52,10 +79,13 @@ class LibraryController extends ChangeNotifier {
   }
 
   Future<void> refreshLiked() async {
+    final generation = _authGeneration;
     try {
       final ids = await api.getLikedSongIds();
+      if (generation != _authGeneration) return;
       _liked = ids.map((e) => e.toInt()).toSet();
       notifyListeners();
+      if (!_likedLoaded.isClosed) _likedLoaded.add(null);
     } catch (_) {
       // 拿不到红心列表只影响图标显示，点击时会照常提交
     }
@@ -70,7 +100,7 @@ class LibraryController extends ChangeNotifier {
     notifyListeners();
     try {
       await api.setSongLiked(songId: s.id, liked: liked);
-      liked ? _like(s) : _liked.remove(id);
+      _setLiked(s, liked);
       return liked;
     } finally {
       _pending.remove(id);
@@ -111,13 +141,13 @@ class LibraryController extends ChangeNotifier {
 
   Future<void> addToPlaylist(MyPlaylist p, Song s) async {
     await api.addSongToPlaylist(dirId: p.dirId, songId: s.id);
-    if (isLikedPlaylist(p)) _like(s);
+    if (isLikedPlaylist(p)) _setLiked(s, true);
     _playlistsChanged();
   }
 
   Future<void> removeFromPlaylist(MyPlaylist p, Song s) async {
     await api.removeSongFromPlaylist(dirId: p.dirId, songId: s.id);
-    if (isLikedPlaylist(p)) _liked.remove(s.id.toInt());
+    if (isLikedPlaylist(p)) _setLiked(s, false);
     _playlistsChanged();
   }
 
@@ -147,6 +177,8 @@ class LibraryController extends ChangeNotifier {
   void dispose() {
     _auth.removeListener(_onAuthChanged);
     _songLiked.close();
+    _likeChanged.close();
+    _likedLoaded.close();
     super.dispose();
   }
 }

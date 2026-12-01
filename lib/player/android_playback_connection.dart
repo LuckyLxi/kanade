@@ -101,10 +101,12 @@ class AndroidPlaybackConnection {
         return socket;
       } on SocketException {
         if (wait.elapsed >= const Duration(seconds: 8)) rethrow;
-        // 播放进程被系统杀掉后不会自己回来，要界面重新拉起；首次启动由 audio_service 绑定拉起
-        if (_lost && !started) {
+        // 播放进程被系统杀掉后不会自己回来，要界面重新拉起。首次启动由 audio_service 绑定拉起，
+        // 但它要是在连上之前就没了也一样回不来，等一会儿还连不上、进程也不在就拉一次。
+        // 刚断开时进程可能还没从列表里消失，那时不查
+        if (!started && (_lost || wait.elapsed >= const Duration(seconds: 3))) {
           started = true;
-          _service.invokeMethod<bool>('start').ignore();
+          _service.invokeMethod<bool>('start', {'ifStopped': !_lost}).ignore();
         }
         await Future<void>.delayed(const Duration(milliseconds: 150));
       }

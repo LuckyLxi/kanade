@@ -9,14 +9,19 @@ class _RemotePlayerController extends PlayerController {
   ) : super._() {
     _subscriptions = [
       _connection.state.listen(_applyUpdate),
-      _connection.restarts.listen((_) => _resumePosition()),
+      _connection.restarts.listen((_) {
+        _resumePosition();
+        // 新的播放进程自己可能拉不到红心
+        if (_likedLoaded) _sendLikedIds();
+      }),
+      _library.likeChanged.listen(_sendLike),
+      _library.likedLoaded.listen((_) {
+        _likedLoaded = true;
+        _sendLikedIds();
+      }),
     ];
-    _lifecycle = AppLifecycleListener(
-      onResume: _connect,
-      onPause: () => _connection.setWatching(false),
-    );
+    _lifecycle = AppLifecycleListener(onResume: _connect, onPause: _unwatch);
     _auth.addListener(_syncAuth);
-    _library.addListener(_syncLiked);
     _locale.addListener(_syncLocale);
     _connect();
   }
@@ -26,13 +31,25 @@ class _RemotePlayerController extends PlayerController {
   final AndroidPlaybackConnection _connection;
   late final List<StreamSubscription<Object?>> _subscriptions;
   late final AppLifecycleListener _lifecycle;
-  (String, bool)? _lastLike;
   bool _disposed = false;
   bool _resuming = false;
+  bool _watching = true;
 
   void _connect() {
+    _watching = true;
     _connection.setWatching(true);
-    _ignore(_connection.connect());
+    _ignore(
+      _connection.connect().then<void>((_) {
+        if (_likedUnsent) _sendLikedIds();
+      }),
+    );
+  }
+
+  // 不看时播放进程不推快照，手上那条可能比之后发出的命令还旧，放开时不能拿它套
+  void _unwatch() {
+    _watching = false;
+    _latest = null;
+    _connection.setWatching(false);
   }
 
   // 新拉起的播放进程从会话里恢复了同一首歌，但进度归零：把界面记得的进度交给它，
@@ -59,45 +76,162 @@ class _RemotePlayerController extends PlayerController {
   }
 
   void _syncAuth() {
-    _lastLike = null;
+    _likedLoaded = _likedUnsent = false;
     _ignore(_connection.call(PlaybackOp.auth));
   }
 
   void _syncLocale() => _ignore(_connection.call(PlaybackOp.locale));
 
-  void _syncLiked() {
-    final song = current;
-    if (song == null || !_library.canLike) return;
-    final liked = _library.isLiked(song);
-    final key = (song.mid, liked);
-    if (_lastLike == key) return;
-    _lastLike = key;
-    _ignore(_connection.call(PlaybackOp.like, [songToJson(song), liked]));
+  /// 界面拉到过这个账号的整份红心列表，没拉到时交出去会把播放进程的盖成空的。
+  bool _likedLoaded = false;
+
+  /// 红心有改动没送到播放进程，下次连上时补交整份。
+  bool _likedUnsent = false;
+
+  // 界面这边点的红心不管是不是正在放的歌都告诉播放进程，它快照里的红心才能照收。
+  // 没送到不算播放出错
+  void _sendLike((Song, bool) change) =>
+      _sendHeld(
+        ['liked'],
+        PlaybackOp.like,
+        [songToJson(change.$1), change.$2],
+      ).catchError((Object _) {
+        if (_likedLoaded) _likedUnsent = true;
+      });
+
+  // 播放进程自己没拉到红心列表时，快照会把界面这边的红心盖掉
+  void _sendLikedIds() {
+    _likedUnsent = false;
+    _sendHeld(['liked'], PlaybackOp.likedIds, _library.likedIds).catchError((
+      Object _,
+    ) {
+      // 换了账号后才失败的不补交，新账号的红心还没拉到
+      if (_likedLoaded) _likedUnsent = true;
+    });
   }
+
+  /// 最近一条状态快照，放开时按它重新套一次。
+  PlaybackMessage? _latest;
+
+  /// 播放进程最后推来的队列。快照只在队列变了时才带，放开队列时按它恢复，
+  /// 删除、挪动没成功也会退回播放进程那边的队列。
+  Object? _serverQueue;
 
   void _applyUpdate(PlaybackMessage message) {
     if (_disposed) return;
     if (message['position'] case final int milliseconds) {
-      if (_resuming) return;
+      // 删掉正在放的那首后、收到回复前推来的进度可能还是被删那首的
+      if (_resuming || _removingCurrent > 0) return;
       position.value = Duration(milliseconds: milliseconds);
       return;
     }
+    if (message['queue'] case final queue?) _serverQueue = queue;
+    if (_watching) _latest = message;
+    _applyState(message);
+  }
+
+  void _applyState(PlaybackMessage latest) {
+    final message = _withHeld(latest);
     final before = current?.mid;
-    final bands = eqBands;
     decodePlayerState(this, message);
-    if (_eqSending > 0) eqBands = bands;
     if (before != current?.mid) _refreshDisplayMetadata();
     if (current case final song?) {
       if (message['liked'] case final bool liked) {
-        _lastLike = (song.mid, liked);
         _library.updateLiked(song, liked);
       }
     }
     notifyListeners();
   }
 
+  // 放开后按最近的快照再套一次：播放进程最后定下的值可能和界面改的不一样
+  void _release({bool queue = false}) {
+    if (_disposed) return;
+    if (_latest case final latest?) {
+      // 只有放开队列时才要重新解码队列，别的字段放开时界面的队列就是播放进程的
+      final message = {...latest}..remove('queue');
+      // 一样就不重新解码，界面的队列还是原来那个 List
+      if (queue && !_isQueue(_serverQueue)) message['queue'] = _serverQueue;
+      _applyState(message);
+    }
+  }
+
+  bool _isQueue(Object? items) {
+    if (items is! List<Object?> || items.length != queue.length) return false;
+    for (var i = 0; i < items.length; i++) {
+      if ((items[i] as Map<String, Object?>)['mid'] != queue[i].mid) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> _send(PlaybackOp op, [Object? arguments]) async {
     await _connection.call(op, arguments);
+  }
+
+  /// 界面先改了、还没收到回复的字段（快照里的键）和个数。播放进程先推状态再回复，
+  /// 这期间推来的快照可能是改动前的，这些字段留着界面这边的值。
+  /// liked 不在界面的状态里，留着时快照里的红心不照收。
+  final _held = <String, int>{};
+
+  /// 删除、挪动后还没收到回复的。这期间的快照可能是改动前的：队列、index 和当前这首的
+  /// 加载状态留着界面的，快照里的红心是播放进程那边当前那首的，也不照收。
+  final _queueHeld = <Object>{};
+
+  /// 删掉正在放的那首后还没收到回复的个数。
+  int _removingCurrent = 0;
+
+  static const _songKeys = [
+    'duration',
+    'loading',
+    'buffering',
+    'actualQuality',
+    'error',
+  ];
+
+  Future<void> _sendHeld(
+    List<String> keys,
+    PlaybackOp op, [
+    Object? arguments,
+  ]) {
+    for (final key in keys) {
+      _held.update(key, (n) => n + 1, ifAbsent: () => 1);
+    }
+    return _send(op, arguments).whenComplete(() {
+      var released = false;
+      for (final key in keys) {
+        if (_held.update(key, (n) => n - 1) == 0) {
+          _held.remove(key);
+          released = true;
+        }
+      }
+      if (released) _release();
+    });
+  }
+
+  Future<void> _sendQueue(PlaybackOp op, Object? arguments) {
+    final token = Object();
+    _queueHeld.add(token);
+    return _send(op, arguments).whenComplete(() {
+      _queueHeld.remove(token);
+      if (_queueHeld.isEmpty) _release(queue: true);
+    });
+  }
+
+  PlaybackMessage _withHeld(PlaybackMessage message) {
+    if (_held.isEmpty && _queueHeld.isEmpty) return message;
+    final local = encodePlayerState(this, includeQueue: false);
+    final held = {...message, for (final key in _held.keys) key: local[key]};
+    if (_queueHeld.isNotEmpty) {
+      held
+        ..remove('queue')
+        ..['index'] = index
+        ..remove('liked');
+      for (final key in _songKeys) {
+        held[key] = local[key];
+      }
+    }
+    return held;
   }
 
   static List<Map<String, Object?>> _songs(List<Song> songs) =>
@@ -131,9 +265,22 @@ class _RemotePlayerController extends PlayerController {
     final (q, n) = removeFromQueue(queue, index, i);
     queue = q;
     index = n;
-    if (before != current?.mid) _refreshDisplayMetadata();
+    final removingCurrent = before != current?.mid;
+    if (removingCurrent) {
+      // 换上的歌还没开始加载，别接着显示被删那首的时长、进度、音质和错误
+      duration = Duration(seconds: current?.durationSecs ?? 0);
+      position.value = Duration.zero;
+      loading = current != null;
+      buffering = false;
+      actualQuality = null;
+      error = null;
+      _refreshDisplayMetadata();
+      _removingCurrent++;
+    }
     notifyListeners();
-    return _send(PlaybackOp.removeAt, i);
+    final sent = _sendQueue(PlaybackOp.removeAt, i);
+    if (!removingCurrent) return sent;
+    return sent.whenComplete(() => _removingCurrent--);
   }
 
   @override
@@ -149,7 +296,7 @@ class _RemotePlayerController extends PlayerController {
     queue = q;
     index = n;
     notifyListeners();
-    _ignore(_send(PlaybackOp.moveQueue, [from, to]));
+    _ignore(_sendQueue(PlaybackOp.moveQueue, [from, to]));
   }
 
   @override
@@ -178,28 +325,34 @@ class _RemotePlayerController extends PlayerController {
   void setMode(PlayMode m) {
     mode = m;
     notifyListeners();
-    _ignore(_send(PlaybackOp.mode, m.name));
+    _ignore(_sendHeld(['mode'], PlaybackOp.mode, m.name));
   }
 
   @override
   void setSmartShuffle(bool v) {
     smartShuffle = v;
     notifyListeners();
-    _ignore(_send(PlaybackOp.smartShuffle, v));
+    _ignore(_sendHeld(['smartShuffle'], PlaybackOp.smartShuffle, v));
   }
 
   @override
   void setDefaultQuality(Quality q) {
     defaultQuality = quality = q;
     notifyListeners();
-    _ignore(_send(PlaybackOp.defaultQuality, q.name));
+    _ignore(
+      _sendHeld(
+        ['defaultQuality', 'quality'],
+        PlaybackOp.defaultQuality,
+        q.name,
+      ),
+    );
   }
 
   @override
   void setFade(Duration d) {
     fade = d;
     notifyListeners();
-    _ignore(_send(PlaybackOp.fade, d.inSeconds));
+    _ignore(_sendHeld(['fade'], PlaybackOp.fade, d.inSeconds));
   }
 
   // 定时在播放服务里走，界面退到后台或被回收也照样到点停
@@ -207,55 +360,49 @@ class _RemotePlayerController extends PlayerController {
   void setSleepTimer(Duration? d) {
     sleepAt = d == null ? null : DateTime.now().add(d);
     notifyListeners();
-    _ignore(_send(PlaybackOp.sleep, d?.inSeconds));
+    _ignore(_sendHeld(['sleepAt'], PlaybackOp.sleep, d?.inSeconds));
   }
 
   @override
   void setSleepAfterSong(bool v) {
     sleepAfterSong = v;
     notifyListeners();
-    _ignore(_send(PlaybackOp.sleepAfterSong, v));
+    _ignore(_sendHeld(['sleepAfterSong'], PlaybackOp.sleepAfterSong, v));
   }
 
   @override
   void setFloatOutput(bool v) {
     floatOutput = v;
     notifyListeners();
-    _ignore(_send(PlaybackOp.floatOutput, v));
+    _ignore(_sendHeld(['floatOutput'], PlaybackOp.floatOutput, v));
   }
 
   @override
   void setNormalizeVolume(bool v) {
     normalizeVolume = v;
     notifyListeners();
-    _ignore(_send(PlaybackOp.normalizeVolume, v));
+    _ignore(_sendHeld(['normalizeVolume'], PlaybackOp.normalizeVolume, v));
   }
 
   @override
   void setEqEnabled(bool v) {
     eqEnabled = v;
     notifyListeners();
-    _ignore(_send(PlaybackOp.eqEnabled, v));
+    _ignore(_sendHeld(['eqEnabled'], PlaybackOp.eqEnabled, v));
   }
 
   @override
   void setEqBands(List<double> bands) {
     eqBands = List.of(bands);
     notifyListeners();
-    _eqSending++;
-    _ignore(
-      _send(PlaybackOp.eqBands, eqBands).whenComplete(() => _eqSending--),
-    );
+    _ignore(_sendHeld(['eqBands'], PlaybackOp.eqBands, eqBands));
   }
-
-  /// 还没收到回复的均衡器改动数。播放进程先推状态再回复，这期间推来的是拖动中途的旧值。
-  int _eqSending = 0;
 
   @override
   Future<void> setVolume(double v) {
     volume = v.clamp(0, 100);
     notifyListeners();
-    return _send(PlaybackOp.volume, volume);
+    return _sendHeld(['volume'], PlaybackOp.volume, volume);
   }
 
   @override
@@ -277,7 +424,6 @@ class _RemotePlayerController extends PlayerController {
   void dispose() {
     _disposed = true;
     _auth.removeListener(_syncAuth);
-    _library.removeListener(_syncLiked);
     _locale.removeListener(_syncLocale);
     _lifecycle.dispose();
     for (final subscription in _subscriptions) {
