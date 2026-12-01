@@ -32,6 +32,8 @@ class _DesktopSectionState extends State<_DesktopSection> {
     HotkeyAction action,
     String title,
   ) async {
+    final fallback = DesktopSettings.defaultHotkey(action);
+    final canRestore = fallback != null && desktop.hotkeys[action] != fallback;
     desktop.recording = true;
     // 返回 (null) 是清除，直接关掉弹窗是 null
     final picked = await showKanadeDialog<(Hotkey?,)>(
@@ -61,6 +63,11 @@ class _DesktopSectionState extends State<_DesktopSection> {
             title: l.hotkeyRecordTitle,
             message: '$title\n${l.hotkeyRecordHint}',
             actions: [
+              if (canRestore)
+                KanadeDialogAction(
+                  label: l.hotkeyRestoreDefault,
+                  onPressed: () => Navigator.of(context).pop((fallback,)),
+                ),
               KanadeDialogAction(
                 label: l.hotkeyClear,
                 onPressed: () => Navigator.of(context).pop((null,)),

@@ -153,6 +153,8 @@ class DesktopSettings extends ChangeNotifier {
   /// 每个操作的组合键，null 是用户清掉了。
   final Map<HotkeyAction, Hotkey?> hotkeys;
 
+  static Hotkey? defaultHotkey(HotkeyAction a) => _defaultHotkeys[a];
+
   /// 注册失败的组合键，多半是被别的软件占了。
   Set<HotkeyAction> taken = {};
 

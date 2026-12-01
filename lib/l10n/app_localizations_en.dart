@@ -1596,6 +1596,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get hotkeyClear => 'Clear';
 
   @override
+  String get hotkeyRestoreDefault => 'Restore default';
+
+  @override
   String get hotkeyLyrics => 'Show or hide desktop lyrics';
 
   @override

@@ -2829,6 +2829,12 @@ abstract class AppLocalizations {
   /// **'清除'**
   String get hotkeyClear;
 
+  /// No description provided for @hotkeyRestoreDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复默认'**
+  String get hotkeyRestoreDefault;
+
   /// No description provided for @hotkeyLyrics.
   ///
   /// In zh, this message translates to:

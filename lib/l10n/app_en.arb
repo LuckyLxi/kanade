@@ -461,6 +461,7 @@
   "hotkeyRecordTitle": "Press a new shortcut",
   "hotkeyRecordHint": "Hold at least two of Ctrl, Alt and Shift. Press Esc to cancel",
   "hotkeyClear": "Clear",
+  "hotkeyRestoreDefault": "Restore default",
   "hotkeyLyrics": "Show or hide desktop lyrics",
   "desktopLyrics": "Desktop lyrics",
   "desktopLyricsHint": "Show lyrics above all windows",

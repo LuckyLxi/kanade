@@ -1505,6 +1505,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get hotkeyClear => '清除';
 
   @override
+  String get hotkeyRestoreDefault => '恢复默认';
+
+  @override
   String get hotkeyLyrics => '打开/关闭桌面歌词';
 
   @override

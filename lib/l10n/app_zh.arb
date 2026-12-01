@@ -853,6 +853,7 @@
   "hotkeyRecordTitle": "按下新的组合键",
   "hotkeyRecordHint": "至少按住 Ctrl、Alt、Shift 中的两个，按 Esc 取消",
   "hotkeyClear": "清除",
+  "hotkeyRestoreDefault": "恢复默认",
   "hotkeyLyrics": "打开/关闭桌面歌词",
   "desktopLyrics": "桌面歌词",
   "desktopLyricsHint": "在所有窗口上面显示歌词",
