@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/l10n_ext.dart';
 import '../player/player_controller.dart';
+import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 
 /// 音质切换：只列出当前歌曲实际可播放的档位。
@@ -26,6 +27,7 @@ class _QualityMenuState extends State<QualityMenu>
   static const _pad = 6.0;
   static const _menuWidth = 200.0;
   static const _menuRadius = 22.0;
+  static const _labelMotion = Duration(milliseconds: 260);
 
   // 展开带一点回弹，收起不回弹、干脆利落
   static final _openSpring = SpringDescription.withDampingRatio(
@@ -90,7 +92,8 @@ class _QualityMenuState extends State<QualityMenu>
 
   Future<void> _close() async {
     if (!_expanded) return;
-    _expanded = false;
+    // 马上放开返回键，收起动画期间再按就关播放页
+    setState(() => _expanded = false);
     await _c.animateBackWith(
       SpringSimulation(_closeSpring, _c.value, 0, _c.velocity, snapToEnd: true),
     );
@@ -110,45 +113,70 @@ class _QualityMenuState extends State<QualityMenu>
   Widget build(BuildContext context) {
     final p = context.watch<PlayerController>();
     final l = AppLocalizations.of(context);
-    final actual = p.actualQuality;
-    // 请求的音质没权限时 Rust 层会自动降级，按钮上只显示实际在播的档位
-    final label = actual == null ? l.quality : qualityLabel(l, actual);
     final options = p.qualityOptions
         .where((option) => option.available)
         .toList();
-    return OverlayPortal(
-      controller: _portal,
-      overlayChildBuilder: (_) => _buildMenu(p, l, label, options),
-      child: CompositedTransformTarget(
-        link: _link,
-        // 展开期间按钮本体让给菜单，原位置留空
-        child: Opacity(
-          opacity: _portal.isShowing ? 0 : 1,
-          child: Tooltip(
-            message: p.qualitiesLoading
-                ? l.qualityLoading
-                : p.qualitiesError != null
-                ? l.qualityFailed(errorText(l, p.qualitiesError!))
-                : options.isEmpty
-                ? l.qualityNoneForSong
-                : l.quality,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: p.qualitiesLoading ? null : _open,
-              child: Container(
-                key: _chipKey,
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: const ShapeDecoration(
-                  color: Color(0x1FFFFFFF),
-                  shape: StadiumBorder(),
+    final shown = _shownQuality(p, options);
+    final label = shown == null ? l.quality : qualityLabel(l, shown);
+    // 菜单开着时返回键只关菜单
+    return PopScope(
+      canPop: !_expanded,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_close());
+      },
+      child: OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: (_) => _buildMenu(p, l, label, options, shown),
+        child: CompositedTransformTarget(
+          link: _link,
+          // 展开期间按钮本体让给菜单，原位置留空
+          child: Opacity(
+            opacity: _portal.isShowing ? 0 : 1,
+            child: Tooltip(
+              message: p.qualitiesLoading
+                  ? l.qualityLoading
+                  : p.qualitiesError != null
+                  ? l.qualityFailed(errorText(l, p.qualitiesError!))
+                  : options.isEmpty
+                  ? l.qualityNoneForSong
+                  : l.quality,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: p.qualitiesLoading ? null : _open,
+                child: Container(
+                  key: _chipKey,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: const ShapeDecoration(
+                    color: Color(0x1FFFFFFF),
+                    shape: StadiumBorder(),
+                  ),
+                  // 档位文字变了，按钮宽度跟着平滑伸缩
+                  child: AnimatedSize(
+                    duration: _labelMotion,
+                    curve: Curves.easeOutCubic,
+                    child: _chipContent(label, loading: p.qualitiesLoading),
+                  ),
                 ),
-                child: _chipContent(label, loading: p.qualitiesLoading),
               ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  /// 请求的音质没权限时 Rust 层会自动降级，按钮上显示实际在播的档位；
+  /// 还没开始放时按同样的降级顺序，从这首歌可用的档位里推出来。
+  Quality? _shownQuality(PlayerController p, List<QualityOption> options) {
+    if (p.actualQuality case final actual?) return actual;
+    final available = {for (final option in options) option.quality};
+    for (final q in api.qualityFallback(quality: p.quality)) {
+      if (available.contains(q)) return q;
+    }
+    return null;
   }
 
   Widget _chipContent(String label, {bool loading = false}) {
@@ -158,15 +186,19 @@ class _QualityMenuState extends State<QualityMenu>
         const Icon(Icons.graphic_eq_rounded, size: 13, color: Colors.white70),
         const SizedBox(width: 4),
         Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: Colors.white70,
+          child: AnimatedSwitcher(
+            duration: _labelMotion,
+            child: Text(
+              label,
+              key: ValueKey(label),
+              maxLines: 1,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.white70,
+              ),
+              overflow: TextOverflow.ellipsis,
             ),
-            overflow: TextOverflow.ellipsis,
           ),
         ),
         if (loading)
@@ -189,10 +221,11 @@ class _QualityMenuState extends State<QualityMenu>
     AppLocalizations l,
     String label,
     List<QualityOption> options,
+    Quality? shown,
   ) {
     final error = p.qualitiesError != null;
     final count = error || options.isEmpty ? 1 : options.length;
-    final selected = _picked ?? p.actualQuality;
+    final selected = _picked ?? shown;
     final selectedIndex = error
         ? -1
         : options.indexWhere((o) => o.quality == selected);

@@ -269,6 +269,12 @@ pub async fn get_song_qualities(mid: String) -> Result<Vec<QualityOption>, ApiEr
     quality::song_qualities(&mid).await.map_err(api_error)
 }
 
+/// 播放取链接时从 `quality` 开始依次尝试的档位；播放器不支持的档位为空。
+#[flutter_rust_bridge::frb(sync)]
+pub fn quality_fallback(quality: Quality) -> Vec<Quality> {
+    quality::playback_chain(quality).unwrap_or_default()
+}
+
 pub async fn get_song_gain(mid: String) -> Result<f64, ApiError> {
     quality::song_gain(&mid).await.map_err(api_error)
 }

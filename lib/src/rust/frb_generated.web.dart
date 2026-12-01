@@ -219,6 +219,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<Quality> dco_decode_list_quality(dynamic raw);
+
+  @protected
   List<QualityOption> dco_decode_list_quality_option(dynamic raw);
 
   @protected
@@ -662,6 +665,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<Quality> sse_decode_list_quality(SseDeserializer deserializer);
 
   @protected
   List<QualityOption> sse_decode_list_quality_option(
@@ -1195,6 +1201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_quality(List<Quality> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_quality_option(

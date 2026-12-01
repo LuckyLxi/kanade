@@ -210,6 +210,10 @@ void setDownloadDir({required String dir}) =>
 Future<List<QualityOption>> getSongQualities({required String mid}) =>
     RustLib.instance.api.crateApiMusicGetSongQualities(mid: mid);
 
+/// 播放取链接时从 `quality` 开始依次尝试的档位；播放器不支持的档位为空。
+List<Quality> qualityFallback({required Quality quality}) =>
+    RustLib.instance.api.crateApiMusicQualityFallback(quality: quality);
+
 Future<double> getSongGain({required String mid}) =>
     RustLib.instance.api.crateApiMusicGetSongGain(mid: mid);
 
