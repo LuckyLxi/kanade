@@ -7,7 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:kanade/ui/desktop_shell.dart';
+import 'package:kanade/ui/desktop_sidebar.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'harness.dart';

@@ -12,6 +12,7 @@ import 'package:kanade/src/rust/api/music.dart' as api;
 import 'package:kanade/src/rust/api/types.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
+import 'package:kanade/ui/login_dialog.dart';
 import 'package:kanade/ui/mine_page.dart';
 import 'package:kanade/ui/session_ended_dialog.dart';
 

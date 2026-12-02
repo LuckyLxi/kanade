@@ -6,7 +6,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:kanade/app.dart';
 import 'package:kanade/l10n/app_localizations.dart';
 import 'package:kanade/src/rust/api/music.dart' as api;
-import 'package:kanade/ui/desktop_shell.dart';
+import 'package:kanade/ui/desktop_sidebar.dart';
 import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';

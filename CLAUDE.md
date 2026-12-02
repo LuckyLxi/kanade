@@ -47,7 +47,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 ### UI
 
-- `lib/ui/home_shell.dart` (mobile) and `desktop_shell.dart` are the app shells. The player is a custom route (`player_route.dart`, `player_page.dart`) that animates out of the mini player / bar.
+- `lib/ui/home_shell.dart` is the app shell (bottom nav when narrow; on wide windows the sidebar from `desktop_sidebar.dart` and the bar from `desktop_player_bar.dart`). The player is a custom route (`player_route.dart`, `player_page.dart`) that animates out of the mini player / bar.
 - Glass effects come from the patched `third_party/liquid_glass_widgets`, wrapped by `lib/ui/glass.dart` (`KanadeGlass`). Use the `liquid-glass-widgets` skill when editing glass UI.
 - `ExcludeSemantics(excluding: Platform.isWindows)` in `main.dart` deliberately works around a Flutter Windows accessibility crash. Keep it.
 - Widgets come from the split `material_ui` / `cupertino_ui` packages, not `package:flutter/material.dart`; don't mix the two. For the same reason the app uses `lib/l10n/localizations_delegates.dart` instead of the gen-l10n `AppLocalizations.localizationsDelegates`, which would make widgets fall back to English.

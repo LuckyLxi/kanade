@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:kanade/ui/desktop_shell.dart';
+import 'package:kanade/ui/desktop_player_bar.dart';
 import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/mini_player.dart';
 import 'package:kanade/ui/toast.dart';

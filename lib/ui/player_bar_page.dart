@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'desktop_shell.dart';
+import 'desktop_player_bar.dart';
 import 'glass.dart';
 import 'keyed_route.dart';
 import 'mini_player.dart';

@@ -8,7 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:kanade/data/data_ext.dart';
-import 'package:kanade/ui/desktop_shell.dart';
+import 'package:kanade/ui/desktop_player_bar.dart';
 import 'package:kanade/ui/player_background.dart';
 import 'package:kanade/ui/player_lyrics.dart';
 import 'package:kanade/ui/player_page.dart';
