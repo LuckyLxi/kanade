@@ -362,7 +362,10 @@ class _PlayerPageState extends State<PlayerPage>
             if (!didPop) _page.animateBack(0, duration: _motion, curve: _curve);
           },
           // 下拉时整页沿着变形的路径缩回播放条，手指松开再决定关还是弹回
-          child: _gestures(narrow: !wide, child: page),
+          child: _gestures(
+            narrow: !wide,
+            child: _AutoHideCursor(child: page),
+          ),
         ),
       ),
     );
@@ -561,6 +564,65 @@ class _PlayerPageState extends State<PlayerPage>
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 鼠标 3 秒不动就隐藏光标，动一下或按下再显示。
+class _AutoHideCursor extends StatefulWidget {
+  const _AutoHideCursor({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_AutoHideCursor> createState() => _AutoHideCursorState();
+}
+
+class _AutoHideCursorState extends State<_AutoHideCursor> {
+  Timer? _timer;
+  bool _hidden = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wake();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _wake() {
+    _timer?.cancel();
+    _timer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _hidden = true);
+    });
+    if (_hidden) setState(() => _hidden = false);
+  }
+
+  void _onPointer(PointerEvent e) {
+    if (e.kind == PointerDeviceKind.mouse) _wake();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerHover: _onPointer,
+      onPointerMove: _onPointer,
+      onPointerDown: _onPointer,
+      onPointerUp: _onPointer,
+      onPointerSignal: _onPointer,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          // 盖在最上面，按钮自己的光标也会被它压住；不拦点击
+          if (_hidden)
+            const MouseRegion(cursor: SystemMouseCursors.none, opaque: false),
+        ],
+      ),
     );
   }
 }
