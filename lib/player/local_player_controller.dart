@@ -126,15 +126,11 @@ class _LocalPlayerController extends PlayerController {
     _restoredRound = const [];
     // 重启前插好、紧跟在当前这首后面的推荐歌按插队的放；隔开的是退回上一首留下的，不算
     if (current != null) {
-      var end = index + 1;
-      while (end < queue.length && recommended.contains(queue[end].mid)) {
-        end++;
-      }
-      _pinnedNext = end - index - 1;
+      _pinnedNext = pinnedRecommendations(queue, index, recommended);
     }
     if (volume != 100) unawaited(_player.setVolume(volume));
-    if (floatOutput) _floatFilter = _applyFloatFilter();
-    if (eqEnabled) _queueEq();
+    if (floatOutput) _effects.queueFloat();
+    if (eqEnabled) _effects.queueEq();
     if (Platform.isWindows) {
       // 退出时窗口直接关掉，走不到 dispose
       _exitListener = AppLifecycleListener(
@@ -152,6 +148,24 @@ class _LocalPlayerController extends PlayerController {
   late final Future<void> _androidDiskCache = _configureAndroidDiskCache();
   final List<StreamSubscription> _subs = [];
   final _random = Random();
+  late final _effects = MpvAudioEffects(
+    _player,
+    float: () => floatOutput,
+    eqEnabled: () => eqEnabled,
+    eqBands: () => eqBands,
+    eqFrequencies: PlayerController.eqFrequencies,
+    onFloatFailed: (applied) {
+      floatOutput = applied;
+      api.setPref(key: PlayerController._floatOutputKey, value: '$applied');
+      notifyListeners();
+    },
+    onEqFailed: (applied) {
+      if (eqEnabled == applied) return;
+      eqEnabled = applied;
+      api.setPref(key: PlayerController._eqEnabledKey, value: '$applied');
+      notifyListeners();
+    },
+  );
 
   /// 手动切歌时旧歌淡出最多这么久，免得点了下一首要等太久。
   static const _manualFadeOut = Duration(seconds: 1);
@@ -591,52 +605,7 @@ class _LocalPlayerController extends PlayerController {
       mode != PlayMode.repeatOne &&
       _auth.loggedIn;
 
-  /// 放过的推荐歌从队列里拿掉，[target] 前面跳过的也拿掉。换到的不是推荐歌、不在“下一首播放”里、
-  /// 后面也没紧跟着推荐时，后面没轮到的也拿掉：那是点了别的歌，这批推荐作废。[keep]（退回上一首）时
-  /// 都留着，退回去可能绕到了队尾。收藏了的留下当普通的歌。返回 [target] 的新下标和它后面插队的首数：紧跟在它后面的
-  /// 推荐是它那一批，也算插队。
-  (int, int) _dropRecommendations(
-    int target, {
-    required int pinnedNext,
-    bool keep = false,
-  }) {
-    if (recommended.isEmpty) return (target, pinnedNext);
-    var end = target + 1;
-    while (end < queue.length && recommended.contains(queue[end].mid)) {
-      end++;
-    }
-    final dropUpcoming =
-        !keep &&
-        pinnedNext == 0 &&
-        end == target + 1 &&
-        !recommended.contains(queue[target].mid);
-    final kept = <Song>[];
-    final left = <String>{};
-    var t = target;
-    var batch = 0;
-    for (var j = 0; j < queue.length; j++) {
-      final s = queue[j];
-      if (j == target ||
-          !recommended.contains(s.mid) ||
-          (_isLiked?.call(s) ?? false)) {
-        kept.add(s);
-      } else if (keep || (j > target && j != index && !dropUpcoming)) {
-        kept.add(s);
-        left.add(s.mid);
-      } else {
-        if (j < target) t--;
-        continue;
-      }
-      if (j > target && j < end) batch++;
-    }
-    final next = queue[target];
-    if (recommended.contains(next.mid) && !(_isLiked?.call(next) ?? false)) {
-      left.add(next.mid);
-    }
-    if (kept.length != queue.length) queue = kept;
-    recommended = left;
-    return (t, pinnedNext > 0 ? pinnedNext : batch);
-  }
+  bool _liked(Song s) => _isLiked?.call(s) ?? false;
 
   /// 一首喜欢的歌听到 90% 时数一下，到数了就按它挑推荐插到它后面。
   void _countRecommend(Song song, int token) {
@@ -699,75 +668,38 @@ class _LocalPlayerController extends PlayerController {
     }
   }
 
-  /// 能推的：没收藏、不在队列里、这次没推过，也不和前 3 首同歌手。
-  bool Function(Song) _recommendable() {
-    final known = {for (final s in queue) s.mid, ..._pushed};
-    final singers = {
-      for (final s in [..._recentPlayed, ?current])
-        for (final g in s.singers)
-          if (g.mid.isNotEmpty) g.mid,
-    };
-    return (s) =>
-        !known.contains(s.mid) &&
-        !(_isLiked?.call(s) ?? false) &&
-        !s.singers.any((g) => singers.contains(g.mid));
-  }
+  /// 前 3 首（[_recentPlayed] 和正在放的）的歌手不推。
+  bool Function(Song) _recommendable() => recommendable(
+    queue: queue,
+    pushed: _pushed,
+    recent: [..._recentPlayed, ?current],
+    isLiked: _liked,
+  );
 
-  /// 从 [from] 里按顺序取够 [count] 首，两首推荐也不同歌手。
-  static void _take(List<Song> picks, Iterable<Song> from, int count) {
-    for (final s in from) {
-      if (picks.length >= count) return;
-      if (picks.any(
-        (p) =>
-            p.mid == s.mid ||
-            p.singers.any(
-              (g) => g.mid.isNotEmpty && s.singers.any((h) => h.mid == g.mid),
-            ),
-      )) {
-        continue;
-      }
-      picks.add(s);
-    }
-  }
-
-  /// 只开推荐：相似歌曲前 5 首里随机挑，不够再用猜你喜欢补。
   Future<List<Song>> _similarRecommendations(Song seed, int count) async {
     final ok = _recommendable();
-    final pool = (await _similarTo(seed)).where(ok).take(5).toList()
-      ..shuffle(_random);
-    final picks = <Song>[];
-    _take(picks, pool, count);
+    final picks = similarPicks(await _similarTo(seed), ok, count, _random);
     if (picks.length < count) {
-      _take(picks, (await _guessYouLike()).where(ok), count);
+      takeDistinctSingers(picks, (await _guessYouLike()).where(ok), count);
     }
     return picks;
   }
 
-  /// 智能随机也开着：相似歌曲和猜你喜欢合在一起，按播放记录排一遍取前面的。
   Future<List<Song>> _scoredRecommendations(Song seed, int count) async {
     final (similar, guess, scores) = await (
       _similarTo(seed),
       _guessYouLike(),
       _scores(),
     ).wait;
-    final ok = _recommendable();
-    final seen = <String>{};
-    final pool = [
-      for (final s in [...similar, ...guess])
-        if (ok(s) && seen.add(s.mid)) s,
-    ];
-    final picks = <Song>[];
-    _take(
-      picks,
-      shuffleRound(
-        pool,
-        scores,
-        recent: _recentWith(const []),
-        random: _random,
-      ),
-      count,
+    return scoredPicks(
+      similar: similar,
+      guess: guess,
+      scores: scores,
+      ok: _recommendable(),
+      recent: _recentWith(const []),
+      count: count,
+      random: _random,
     );
-    return picks;
   }
 
   _PlayLog? _playLog;
@@ -960,11 +892,19 @@ class _LocalPlayerController extends PlayerController {
     if (leaving != null && leaving.mid != queue[i].mid) {
       _addRecentPlayed(leaving);
     }
-    (i, pinnedNext) = _dropRecommendations(
-      i,
+    final dropped = dropRecommendations(
+      queue: queue,
+      index: index,
+      recommended: recommended,
+      target: i,
       pinnedNext: pinnedNext,
       keep: keepRecommended,
+      isLiked: _liked,
     );
+    if (!identical(dropped.queue, queue)) queue = dropped.queue;
+    recommended = dropped.recommended;
+    i = dropped.target;
+    pinnedNext = dropped.pinnedNext;
     final mid = queue[i].mid;
     _round.remove(mid);
     // 放失败被跳过的歌不记
@@ -1116,8 +1056,7 @@ class _LocalPlayerController extends PlayerController {
       await _fadeOutCurrent();
       if (stale()) return;
     }
-    await _floatFilter;
-    if (_aoReloadPending) await _reloadAo();
+    await _effects.beforeOpen();
     if (stale()) return;
     _attempt = attempt;
     // 暂停淡到一半就换歌：不再接着淡，新歌照常按进度渐强
@@ -1386,28 +1325,17 @@ class _LocalPlayerController extends PlayerController {
     recommendInLiked = v;
     api.setPref(key: PlayerController._recommendKey, value: '$v');
     if (!v && recommended.isNotEmpty) {
-      final playing = current?.mid;
-      var before = 0;
-      var pinned = 0;
-      final keep = <Song>[];
-      for (var j = 0; j < queue.length; j++) {
-        final s = queue[j];
-        if (j == index ||
-            !recommended.contains(s.mid) ||
-            (_isLiked?.call(s) ?? false)) {
-          keep.add(s);
-        } else if (j < index) {
-          before++;
-        } else if (j <= index + _pinnedNext) {
-          pinned++;
-        }
-      }
-      queue = keep;
-      index -= before;
-      _pinnedNext -= pinned;
-      recommended = {
-        if (playing != null && recommended.contains(playing)) playing,
-      };
+      final r = removeRecommendations(
+        queue: queue,
+        index: index,
+        pinnedNext: _pinnedNext,
+        recommended: recommended,
+        isLiked: _liked,
+      );
+      queue = r.queue;
+      index = r.index;
+      _pinnedNext = r.pinnedNext;
+      recommended = r.recommended;
       _saveSession();
     }
     notifyListeners();
@@ -1466,42 +1394,8 @@ class _LocalPlayerController extends PlayerController {
   void setFloatOutput(bool v) {
     floatOutput = v;
     api.setPref(key: PlayerController._floatOutputKey, value: '$v');
-    _floatFilter = _floatFilter.then((_) => _applyFloatFilter(reload: true));
+    _effects.queueFloat(reload: true);
     notifyListeners();
-  }
-
-  /// 依次改浮点滤镜；[_open] 等它改完再开新歌，免得音频输出按旧格式建起来。
-  Future<void> _floatFilter = Future.value();
-  bool _floatFilterOn = false;
-  bool _aoReloadPending = false;
-
-  // 不用 audio-format：设成 float 后再也改不回自动。
-  // 只加减带标签的这一个滤镜，不动 af 里别的。
-  Future<void> _applyFloatFilter({bool reload = false}) async {
-    final native = _player.platform;
-    if (native is! NativePlayer || floatOutput == _floatFilterOn) return;
-    try {
-      await native.command(
-        floatOutput
-            ? ['af', 'add', '@kanadefloat:format=format=float']
-            : ['af', 'remove', '@kanadefloat'],
-      );
-      _floatFilterOn = floatOutput;
-    } catch (e) {
-      debugPrint('float output filter failed: $e');
-      floatOutput = _floatFilterOn;
-      api.setPref(key: PlayerController._floatOutputKey, value: '$floatOutput');
-      notifyListeners();
-      return;
-    }
-    if (!reload) return;
-    // 已经开着的音频输出会沿用原来的格式，要重建一次才换过来；
-    // 正在放就留到换歌时再重建，免得当场断音
-    if (_player.state.playing) {
-      _aoReloadPending = true;
-    } else {
-      await _reloadAo();
-    }
   }
 
   @override
@@ -1533,24 +1427,14 @@ class _LocalPlayerController extends PlayerController {
     }
   }
 
-  // mpv 默认不读回放增益标签，这时 replaygain-fallback 就是固定要调的分贝数，改了当场生效。
-  // 不用 af 滤镜：这个 libmpv 里没有 ffmpeg 的 volume。
-  Future<void> _applyGain(double db) async {
-    final native = _player.platform;
-    if (native is! NativePlayer) return;
-    if (!normalizeVolume) db = 0;
-    try {
-      await native.setProperty('replaygain-fallback', db.toStringAsFixed(2));
-    } catch (e) {
-      debugPrint('volume normalize failed: $e');
-    }
-  }
+  Future<void> _applyGain(double db) =>
+      _effects.applyGain(normalizeVolume ? db : 0);
 
   @override
   void setEqEnabled(bool v) {
     eqEnabled = v;
     api.setPref(key: PlayerController._eqEnabledKey, value: '$v');
-    _queueEq();
+    _effects.queueEq();
     notifyListeners();
   }
 
@@ -1561,10 +1445,10 @@ class _LocalPlayerController extends PlayerController {
     _eqSave = Timer(const Duration(milliseconds: 400), _saveEqBands);
     // 放着歌每换一次滤镜都可能顿一下，拖动时最多 0.1 秒换一次，停手后再补上最后的值
     if (_eqThrottle == null) {
-      _queueEq();
+      _effects.queueEq();
       _eqThrottle = Timer(const Duration(milliseconds: 100), () {
         _eqThrottle = null;
-        _queueEq();
+        _effects.queueEq();
       });
     }
     notifyListeners();
@@ -1579,58 +1463,6 @@ class _LocalPlayerController extends PlayerController {
       key: PlayerController._eqBandsKey,
       value: eqBands.map((b) => b.toStringAsFixed(1)).join(','),
     );
-  }
-
-  Future<void> _eqFilter = Future.value();
-
-  /// af 里现在的均衡器滤镜图，没加是 null。
-  String? _eqGraphApplied;
-
-  void _queueEq() => _eqFilter = _eqFilter.then((_) => _applyEq());
-
-  // 十段放在一个 lavfi 滤镜图里：拆成十个 mpv 滤镜时，s16 的歌到第三段就因声道布局出错被停用。
-  // af-command 会发给图里每个滤镜，没法只改一段，所以改了就用同标签的 af add 把整个图换掉。
-  // 这个 ffmpeg 没有 aresample，图里转不了格式，先用 mpv 的 format 转成滤镜要的平面浮点。
-  Future<void> _applyEq() async {
-    final native = _player.platform;
-    if (native is! NativePlayer) return;
-    final graph = eqEnabled
-        ? '@kanadeeq:lavfi=[${[for (var i = 0; i < eqBands.length; i++) 'equalizer=f=${PlayerController.eqFrequencies[i]}:t=o:w=1'
-                ':g=${eqBands[i].toStringAsFixed(1)}:r=f32'].join(',')}]'
-        : null;
-    if (graph == _eqGraphApplied) return;
-    try {
-      await native.command(switch ((graph, _eqGraphApplied)) {
-        (null, _) => ['af', 'remove', '@kanadeeqfmt,@kanadeeq'],
-        (final g?, null) => [
-          'af',
-          'add',
-          '@kanadeeqfmt:format=format=floatp,$g',
-        ],
-        (final g?, _) => ['af', 'add', g],
-      });
-      _eqGraphApplied = graph;
-    } catch (e) {
-      debugPrint('equalizer filter failed: $e');
-      // 开关跟着 af 里实际有没有均衡器走，免得显示开着却没声音变化
-      final applied = _eqGraphApplied != null;
-      if (eqEnabled != applied) {
-        eqEnabled = applied;
-        api.setPref(key: PlayerController._eqEnabledKey, value: '$applied');
-        notifyListeners();
-      }
-    }
-  }
-
-  Future<void> _reloadAo() async {
-    _aoReloadPending = false;
-    final native = _player.platform;
-    if (native is! NativePlayer) return;
-    try {
-      await native.command(['ao-reload']);
-    } catch (e) {
-      debugPrint('ao-reload failed: $e');
-    }
   }
 
   void _clearSleep() {
