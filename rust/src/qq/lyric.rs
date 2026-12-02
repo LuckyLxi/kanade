@@ -141,6 +141,36 @@ fn parse_qrc(content: &str) -> Vec<LyricLine> {
     lines
 }
 
+/// 空档至少这么长才算间奏。
+const INTERLUDE_MS: u32 = 5000;
+
+fn blank(time_ms: u32) -> LyricLine {
+    LyricLine {
+        time_ms,
+        text: String::new(),
+        trans: String::new(),
+        roma: String::new(),
+        words: Vec::new(),
+    }
+}
+
+/// QQ 音乐 QRC 里的空行常常压在上一句还没唱完的地方，一到它就把上一句打断了。
+/// 所以原有的空行先丢掉（见 [build]），再按逐字时间重新找：上一句唱完到下一句开始空出够长时，在唱完处补一个空行。
+fn interludes(lines: Vec<LyricLine>) -> Vec<LyricLine> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut sung_until = 0u32;
+    for line in lines {
+        if line.time_ms >= sung_until.saturating_add(INTERLUDE_MS) {
+            out.push(blank(sung_until));
+        }
+        // 没有逐字时间的行不知道唱到哪，当它一直唱到下一句
+        let end = line.words.iter().map(|w| w.start_ms + w.duration_ms).max().unwrap_or(u32::MAX);
+        sung_until = sung_until.max(end).max(line.time_ms);
+        out.push(line);
+    }
+    out
+}
+
 /// 时间最近的一行，差太多就不算。翻译的 LRC 只精确到 10 毫秒，QRC 精确到毫秒，对不齐。
 fn nearest(lines: &[LyricLine], t: u32) -> Option<usize> {
     let i = lines.partition_point(|l| l.time_ms < t);
@@ -166,8 +196,8 @@ fn attach(lines: &mut [LyricLine], extra: Vec<(u32, String)>, set: fn(&mut Lyric
 /// [lyric] 是 QRC 或 LRC，[trans] 是 LRC，[roma] 是 QRC。
 pub fn build(lyric: &str, trans: &str, roma: &str) -> Lyric {
     let qrc = qrc_content(lyric);
-    let mut lines = match &qrc {
-        Some(content) => parse_qrc(content),
+    let mut lines: Vec<LyricLine> = match &qrc {
+        Some(content) => parse_qrc(content).into_iter().filter(|l| !l.text.trim().is_empty()).collect(),
         None => parse_lrc(lyric)
             .into_iter()
             .map(|(time_ms, text)| LyricLine {
@@ -188,6 +218,10 @@ pub fn build(lyric: &str, trans: &str, roma: &str) -> Lyric {
         None => parse_lrc(roma),
     };
     attach(&mut lines, roma, |l, t| l.roma = t);
+    // 间奏的空行等翻译和罗马音对完再补，免得翻译对到空行上
+    if qrc.is_some() {
+        lines = interludes(lines);
+    }
     let plain = if lines.is_empty() && qrc.is_none() {
         lyric.trim().to_string()
     } else {
@@ -244,5 +278,18 @@ mod tests {
         assert_eq!(l.lines[1].trans, "");
         assert_eq!(l.lines[1].roma, "kimi no");
         assert!(l.plain.is_empty());
+    }
+
+    #[test]
+    fn qrc_blanks_replaced_by_interludes() {
+        // 原有空行压在句中；第二句唱完后空 6 秒才是真间奏；开头 6 秒前奏
+        let qrc = "<Lyric_1 LyricContent=\"[6000,4000]a(6000,1000)b(7000,3000)\n\
+            [6400,7000]\n\
+            [10500,2000]c(10500,2000)\n\
+            [12000,1000]\n\
+            [18500,1000]d(18500,1000)\n\"/>";
+        let l = build(qrc, "", "");
+        let lines: Vec<_> = l.lines.iter().map(|l| (l.time_ms, l.text.as_str())).collect();
+        assert_eq!(lines, [(0, ""), (6000, "ab"), (10500, "c"), (12500, ""), (18500, "d")]);
     }
 }
