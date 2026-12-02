@@ -37,15 +37,19 @@ class MiniPlayer extends StatefulWidget {
   });
 
   static const height = 64.0;
-  static const _coverSize = 44.0;
+  static const _coverSize = 40.0;
+
+  /// 胶囊里封面从居中的位置再往右挪这么多。
+  static const _coverNudge = 4.0;
   static const _circleCover = 46.0;
+  static const _coverRadius = 10.0;
 
   /// 底部导航上方那条播放条的锚点，播放页从这里变形出来。
   static final anchor = newAnchor();
 
   /// 另外摆一条播放条时（比如从播放页进的歌手页）给它自己的锚点。
   static PlayerBarAnchor newAnchor() => PlayerBarAnchor(
-    coverRadius: _coverSize / 2,
+    coverRadius: _coverRadius,
     face: (_) =>
         const Material(type: MaterialType.transparency, child: _MiniFace()),
   );
@@ -260,7 +264,7 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
         child: LayoutBuilder(
           builder: (context, box) {
             final w = box.maxWidth, h = box.maxHeight;
-            // 胶囊里 44，圆球和导航栏那么高时 46
+            // 胶囊里 40，圆球和导航栏那么高时 46
             final d = lerpDouble(
               MiniPlayer._coverSize,
               MiniPlayer._circleCover,
@@ -293,7 +297,7 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                     Positioned(
                       // 封面平时待在左端的半圆里，收成圆时是右边缩进来
                       left: lerpDouble(
-                        (h - d) / 2,
+                        (h - d) / 2 + MiniPlayer._coverNudge,
                         w - (h + d) / 2,
                         widget.coverShift,
                       ),
@@ -305,7 +309,12 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                         child: Cover(
                           song.coverUrl,
                           size: d,
-                          radius: d / 2,
+                          // 胶囊里是圆角方形，收成圆球时跟着变圆，不然四角会被圆球裁掉
+                          radius: lerpDouble(
+                            MiniPlayer._coverRadius,
+                            d / 2,
+                            widget.coverShift,
+                          )!,
                           keepPrevious: true,
                         ),
                       ),
@@ -522,7 +531,7 @@ class _MiniFace extends StatelessWidget {
       children: [
         Row(
           children: [
-            const SizedBox(width: 10 + MiniPlayer._coverSize + 12),
+            const SizedBox(width: 66),
             Expanded(child: title),
             if (!touchPlatform)
               pop(
