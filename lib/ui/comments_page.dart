@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:ui' show lerpDouble;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -488,7 +493,8 @@ class CommentTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 if (c.picUrl.isNotEmpty) ...[
-                  _CommentPicture(c),
+                  // 回复面板顶上的原评论图片先收起来，不占地方
+                  showReplies ? _CommentPicture(c) : _FoldedPicture(c),
                   const SizedBox(height: 6),
                 ],
                 Row(
@@ -499,34 +505,7 @@ class CommentTile extends StatelessWidget {
                     ),
                     if (showReplies && c.replyCount > 0) ...[
                       const SizedBox(width: 10),
-                      Material(
-                        color: scheme.surfaceContainerHigh,
-                        shape: const StadiumBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => _showReplies(context, c),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  l.replyCount(c.replyCount),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: scheme.onSurface,
-                                  ),
-                                ),
-                                Icon(
-                                  Icons.chevron_right,
-                                  size: 14,
-                                  color: scheme.onSurface,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+                      _RepliesButton(c),
                     ],
                   ],
                 ),
@@ -608,42 +587,358 @@ class _CommentTextState extends State<_CommentText> {
   }
 }
 
-void _showReplies(BuildContext context, Comment root) {
-  showExpandableSheet<void>(
-    context: context,
-    heightFactor: 0.75,
-    builder: (context, controller) {
-      final l = AppLocalizations.of(context);
-      final scheme = Theme.of(context).colorScheme;
-      final (_, band) = sheetColors(scheme);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+/// “N 条回复”胶囊。手机上点开是底部面板；Windows 上胶囊自己长成右边的一个弹窗，关掉时缩回来。
+class _RepliesButton extends StatefulWidget {
+  const _RepliesButton(this.c);
+
+  final Comment c;
+
+  @override
+  State<_RepliesButton> createState() => _RepliesButtonState();
+}
+
+class _RepliesButtonState extends State<_RepliesButton> {
+  bool _open = false;
+
+  void _tap() {
+    if (!Platform.isWindows) {
+      unawaited(
+        showExpandableSheet<void>(
+          context: context,
+          heightFactor: 0.75,
+          builder: (context, controller) =>
+              _Replies(widget.c, controller: controller),
+        ),
+      );
+      return;
+    }
+    final box = context.findRenderObject()! as RenderBox;
+    final route = _RepliesRoute(
+      anchor: box.localToGlobal(Offset.zero) & box.size,
+      root: widget.c,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    );
+    // 弹窗开着时胶囊藏起来，看起来就是它自己变成了弹窗
+    setState(() => _open = true);
+    unawaited(Navigator.of(context, rootNavigator: true).push(route));
+    route.animation!.addStatusListener((status) {
+      if (status.isDismissed && mounted) setState(() => _open = false);
+    });
+    unawaited(
+      route.completed.then((_) {
+        if (mounted) setState(() => _open = false);
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: _open ? 0 : 1,
+    child: Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: _tap, child: _RepliesLabel(widget.c)),
+    ),
+  );
+}
+
+class _RepliesLabel extends StatelessWidget {
+  const _RepliesLabel(this.c);
+
+  final Comment c;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final color = Theme.of(context).colorScheme.onSurface;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
-            child: Text(
-              l.replyCount(root.replyCount),
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurface,
+          Text(
+            l.replyCount(c.replyCount),
+            style: TextStyle(fontSize: 12, color: color),
+          ),
+          Icon(Icons.chevron_right, size: 14, color: color),
+        ],
+      ),
+    );
+  }
+}
+
+/// 回复面板里面：标题、原评论、回复列表。底部面板和 Windows 弹窗共用。
+class _Replies extends StatelessWidget {
+  const _Replies(this.root, {this.controller, this.top = 0});
+
+  final Comment root;
+  final ScrollController? controller;
+  final double top;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final (_, band) = sheetColors(scheme);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(16, top, 16, 2),
+          child: Text(
+            l.replyCount(root.replyCount),
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
+          ),
+        ),
+        CommentTile(root, showReplies: false),
+        Divider(height: 8, thickness: 8, color: band),
+        Expanded(
+          child: _CommentList(
+            controller: controller,
+            reply: true,
+            load: (cursor) => api.getReplyFeed(rootId: root.id, cursor: cursor),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RepliesRoute extends PopupRoute<void> {
+  _RepliesRoute({
+    required this.anchor,
+    required this.root,
+    required this.barrierLabel,
+  });
+
+  /// 胶囊在屏幕上的位置，弹窗从这里长出来、缩回这里。
+  final Rect anchor;
+  final Comment root;
+
+  @override
+  final String barrierLabel;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 380);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
+
+  late final CurvedAnimation _curved = CurvedAnimation(
+    parent: animation!,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => _RepliesPopup(
+    anchor: anchor,
+    root: root,
+    animation: _curved,
+    route: animation,
+  );
+}
+
+class _RepliesPopup extends StatelessWidget {
+  const _RepliesPopup({
+    required this.anchor,
+    required this.root,
+    required this.animation,
+    required this.route,
+  });
+
+  final Rect anchor;
+  final Comment root;
+
+  /// 加了曲线的进度：0 是胶囊，1 是展开的弹窗。
+  final Animation<double> animation;
+
+  /// 路由本身的动画，只用来判断是在展开还是在收起。
+  final Animation<double> route;
+
+  static const _width = 400.0, _maxHeight = 600.0, _gap = 8.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (bg, _) = sheetColors(scheme);
+    final screen = MediaQuery.sizeOf(context);
+    final inset = MediaQuery.paddingOf(context);
+    final height = min(_maxHeight, screen.height - inset.top - 2 * _gap);
+    // 放在胶囊右边、顶边对齐；窗口放不下时往里收
+    final left = (anchor.right + _gap).clamp(
+      _gap,
+      max(_gap, screen.width - _width - _gap).toDouble(),
+    );
+    final top = anchor.top.clamp(
+      inset.top + _gap,
+      max(inset.top + _gap, screen.height - height - _gap).toDouble(),
+    );
+    final panel = Rect.fromLTWH(left, top, _width, height);
+    final pill = scheme.surfaceContainerHigh;
+    return Material(
+      type: MaterialType.transparency,
+      child: AnimatedBuilder(
+        animation: animation,
+        builder: (context, child) {
+          final t = animation.value;
+          final rect = Rect.lerp(anchor, panel, t)!;
+          final radius = lerpDouble(anchor.height / 2, 20, t)!;
+          final shape = RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(radius),
+            side: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: t),
+              width: 0.5,
+            ),
+          );
+          return Stack(
+            children: [
+              Positioned.fromRect(
+                rect: rect,
+                child: IgnorePointer(
+                  ignoring: route.status == AnimationStatus.reverse,
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: Color.lerp(pill, bg, t),
+                      shape: shape,
+                      shadows: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.25 * t),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: ClipPath(
+                      clipper: ShapeBorderClipper(shape: shape),
+                      child: Stack(
+                        children: [
+                          // 内容按展开后的大小排好，跟着外框一起露出来
+                          OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: panel.width,
+                            maxWidth: panel.width,
+                            minHeight: panel.height,
+                            maxHeight: panel.height,
+                            child: Opacity(
+                              opacity: ((t - 0.35) / 0.65).clamp(0.0, 1.0),
+                              child: child,
+                            ),
+                          ),
+                          Opacity(
+                            opacity: (1 - t / 0.3).clamp(0.0, 1.0),
+                            child: OverflowBox(
+                              alignment: Alignment.topLeft,
+                              maxWidth: double.infinity,
+                              maxHeight: double.infinity,
+                              child: _RepliesLabel(root),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+        child: _Replies(root, top: 16),
+      ),
+    );
+  }
+}
+
+/// 默认收起的图片：一个“显示图片 / 隐藏图片”的小胶囊，点了图片展开或收回。
+class _FoldedPicture extends StatefulWidget {
+  const _FoldedPicture(this.c);
+
+  final Comment c;
+
+  @override
+  State<_FoldedPicture> createState() => _FoldedPictureState();
+}
+
+class _FoldedPictureState extends State<_FoldedPicture> {
+  bool _shown = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    const duration = Duration(milliseconds: 300);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Material(
+          color: scheme.surfaceContainerHigh,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => setState(() => _shown = !_shown),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _shown ? Icons.hide_image_outlined : Icons.image_outlined,
+                    size: 14,
+                    color: scheme.onSurface,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _shown ? l.hidePicture : l.showPicture,
+                    style: TextStyle(fontSize: 12, color: scheme.onSurface),
+                  ),
+                ],
               ),
             ),
           ),
-          CommentTile(root, showReplies: false),
-          Divider(height: 8, thickness: 8, color: band),
-          Expanded(
-            child: _CommentList(
-              controller: controller,
-              reply: true,
-              load: (cursor) =>
-                  api.getReplyFeed(rootId: root.id, cursor: cursor),
+        ),
+        AnimatedSize(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topLeft,
+          child: AnimatedSwitcher(
+            duration: duration,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.topLeft,
+              children: [...previous, ?current],
             ),
+            child: _shown
+                ? Padding(
+                    key: const ValueKey(true),
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _CommentPicture(widget.c),
+                  )
+                : const SizedBox(key: ValueKey(false), width: double.infinity),
           ),
-        ],
-      );
-    },
-  );
+        ),
+      ],
+    );
+  }
 }
 
 /// 评论里的图片：按原图比例显示缩略图，点开后缩略图放大飞到全屏。

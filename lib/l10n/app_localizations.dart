@@ -2043,6 +2043,18 @@ abstract class AppLocalizations {
   /// **'收起'**
   String get showLess;
 
+  /// No description provided for @showPicture.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示图片'**
+  String get showPicture;
+
+  /// No description provided for @hidePicture.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏图片'**
+  String get hidePicture;
+
   /// No description provided for @durationHoursMinutes.
   ///
   /// In zh, this message translates to:

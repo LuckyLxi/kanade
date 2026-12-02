@@ -1140,6 +1140,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get showLess => 'Less';
 
   @override
+  String get showPicture => 'Show image';
+
+  @override
+  String get hidePicture => 'Hide image';
+
+  @override
   String durationHoursMinutes(int hours, int minutes) {
     return '$hours hr $minutes min';
   }

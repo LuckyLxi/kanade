@@ -617,6 +617,8 @@
   "statPlaylists": "歌单",
   "showMore": "展开",
   "showLess": "收起",
+  "showPicture": "显示图片",
+  "hidePicture": "隐藏图片",
   "durationHoursMinutes": "{hours} 小时 {minutes} 分",
   "@durationHoursMinutes": {
     "placeholders": {

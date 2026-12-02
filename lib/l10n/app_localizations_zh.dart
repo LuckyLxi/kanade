@@ -1072,6 +1072,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showLess => '收起';
 
   @override
+  String get showPicture => '显示图片';
+
+  @override
+  String get hidePicture => '隐藏图片';
+
+  @override
   String durationHoursMinutes(int hours, int minutes) {
     return '$hours 小时 $minutes 分';
   }
