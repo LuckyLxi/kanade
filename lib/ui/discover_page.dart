@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -75,13 +76,27 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     ),
                     // Windows 上鼠标拉不动下拉刷新，改在这里放刷新键；只在推荐页显示，占位不变免得这排跳动
                     if (Platform.isWindows) ...[
-                      const Spacer(),
+                      const SizedBox(width: 8),
                       Visibility.maintain(
                         visible: at == 0,
-                        child: RefreshIconButton(
-                          () =>
-                              _recommend.currentState?.refresh() ??
-                              Future.value(),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          clipBehavior: Clip.antiAlias,
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHigh,
+                            shape: BoxShape.circle,
+                          ),
+                          child: RefreshIconButton(
+                            () =>
+                                _recommend.currentState?.refresh() ??
+                                Future.value(),
+                            shortcut: at == 0
+                                ? const SingleActivator(LogicalKeyboardKey.f5)
+                                : null,
+                          ),
                         ),
                       ),
                     ],

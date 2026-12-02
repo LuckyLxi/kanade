@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/data_ext.dart';
@@ -598,9 +599,12 @@ class SectionHeader extends StatelessWidget {
 
 /// 刷新图标按钮：按下后转圈，[onRefresh] 结束前再按不起作用。
 class RefreshIconButton extends StatefulWidget {
-  const RefreshIconButton(this.onRefresh, {super.key});
+  const RefreshIconButton(this.onRefresh, {super.key, this.shortcut});
 
   final Future<void> Function() onRefresh;
+
+  /// 页面显示着、处在最上层时，按这个键等于点一下按钮，不看焦点在哪。
+  final SingleActivator? shortcut;
 
   @override
   State<RefreshIconButton> createState() => _RefreshIconButtonState();
@@ -615,9 +619,30 @@ class _RefreshIconButtonState extends State<RefreshIconButton>
   var _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _spin.dispose();
     super.dispose();
+  }
+
+  bool _onKey(KeyEvent event) {
+    final shortcut = widget.shortcut;
+    if (shortcut == null ||
+        event is! KeyDownEvent ||
+        !shortcut.accepts(event, HardwareKeyboard.instance) ||
+        // 切到别的标签页或被二级页盖住时不响应
+        !TickerMode.valuesOf(context).enabled ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return false;
+    }
+    unawaited(_press());
+    return true;
   }
 
   Future<void> _press() async {
