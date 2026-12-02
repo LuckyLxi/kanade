@@ -24,6 +24,7 @@ import 'player_error.dart';
 import 'playback_messages.dart';
 import 'player_session_store.dart';
 import 'smart_shuffle.dart';
+import 'volume_fade.dart';
 
 part 'local_player_controller.dart';
 part 'remote_player_controller.dart';

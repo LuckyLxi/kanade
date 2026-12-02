@@ -79,14 +79,11 @@ class _LocalPlayerController extends PlayerController {
       }),
       _player.stream.position.listen((v) {
         // 手动切歌淡出的那一小段，进度条已经换成了新歌，旧歌的进度不再显示
-        if (_holdGain) return;
+        if (_volumeFade.holding) return;
         if (_playLog?.token == _token) _playLog!.advance(v);
         position.value = v;
         _countAt(v);
-        _fadePos = v;
-        _fadeClock.reset();
-        _setGain(_gainAt(v));
-        _startFadeTick();
+        _volumeFade.onPosition(v);
       }),
       _player.stream.duration.listen((v) {
         duration = v;
@@ -97,7 +94,7 @@ class _LocalPlayerController extends PlayerController {
       }),
       _player.stream.completed.listen((done) {
         // 淡出时旧歌刚好放完不算：已经在切去别的歌了
-        if (done && !_holdGain) _onCompleted();
+        if (done && !_volumeFade.holding) _onCompleted();
       }),
       _player.stream.error.listen((e) {
         // 个别音频帧解不出来（多见于文件开头结尾），mpv 会跳过继续放，不算出错
@@ -167,122 +164,17 @@ class _LocalPlayerController extends PlayerController {
     },
   );
 
-  /// 手动切歌时旧歌淡出最多这么久，免得点了下一首要等太久。
-  static const _manualFadeOut = Duration(seconds: 1);
-
-  /// 淡入淡出乘在 [volume] 上的系数（0–1），不改用户设的音量。
-  double _gain = 1;
-
-  /// 手动切歌正在淡出，或淡出完还没换上新歌：这时音量不再跟着进度走。
-  bool _holdGain = false;
-  Future<void>? _fadingOut;
-
-  /// 按进度算淡入淡出系数：开头渐强，结尾渐弱。
-  double _gainAt(Duration pos) {
-    final f = fade.inMilliseconds;
-    if (f == 0) return 1;
-    final total = _player.state.duration.inMilliseconds;
-    final ms = pos.inMilliseconds;
-    final left = total > 0 ? total - ms : f;
-    return (min(ms, left) / f).clamp(0.0, 1.0);
-  }
-
-  void _setGain(double g) {
-    if (g == _gain) return;
-    _gain = g;
-    _applyVolume();
-  }
-
-  /// mpv 报进度的间隔比较稀，只在报进度时调音量会一级一级地跳。
-  /// 淡入淡出区间里按上次报的进度加上经过的时间，每 16ms 算一次。
-  Duration _fadePos = Duration.zero;
-  final _fadeClock = Stopwatch()..start();
-  Timer? _fadeTick;
-
-  void _startFadeTick() {
-    if (_fadeTick != null || _gain >= 1 || !_player.state.playing) return;
-    _fadeTick = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      if (_holdGain || !_player.state.playing || _player.state.buffering) {
-        _stopFadeTick();
-        return;
-      }
-      // 卡住不报进度时最多往前推 0.5 秒，免得音量自己走完
-      final ahead = _fadeClock.elapsed < const Duration(milliseconds: 500)
-          ? _fadeClock.elapsed
-          : const Duration(milliseconds: 500);
-      final g = _gainAt(_fadePos + ahead);
-      _setGain(g);
-      if (g >= 1) _stopFadeTick();
-    });
-  }
-
-  void _stopFadeTick() {
-    _fadeTick?.cancel();
-    _fadeTick = null;
-  }
-
-  /// 暂停、继续时的渐变系数（0–1），和按进度算的 [_gain] 分开乘，互不打乱。
-  double _pauseGain = 1;
-
-  /// 每次开始新的暂停/继续渐变就加一，旧的渐变看到不一样就停下。
-  int _pauseRamp = 0;
-
-  void _applyVolume() =>
-      unawaited(_player.setVolume(volume * _gain * _pauseGain));
-
-  /// 把 [_pauseGain] 渐变到 [to]，时长跟着播放过渡设置、最多 1 秒，关闭时立刻到位。
-  /// 中途被新的渐变打断时返回 false。
-  Future<bool> _rampPause(double to) async {
-    final ramp = ++_pauseRamp;
-    final from = _pauseGain;
-    final total =
-        (fade < _manualFadeOut ? fade : _manualFadeOut) * (to - from).abs();
-    final clock = Stopwatch()..start();
-    while (clock.elapsed < total) {
-      await Future<void>.delayed(const Duration(milliseconds: 16));
-      if (ramp != _pauseRamp) return false;
-      final t = (clock.elapsedMicroseconds / total.inMicroseconds).clamp(
-        0.0,
-        1.0,
-      );
-      _pauseGain = from + (to - from) * t;
-      _applyVolume();
-    }
-    _pauseGain = to;
-    _applyVolume();
-    return true;
-  }
-
-  /// 手动切歌前把正在放的歌淡出。连着点几首时共用同一次淡出。
-  Future<void> _fadeOutCurrent() {
-    if (!playing || fade == Duration.zero || _gain == 0) return Future.value();
-    _holdGain = true;
-    return _fadingOut ??= () async {
-      final from = _gain;
-      final total = (fade < _manualFadeOut ? fade : _manualFadeOut) * from;
-      final clock = Stopwatch()..start();
-      do {
-        await Future<void>.delayed(const Duration(milliseconds: 16));
-        _setGain(
-          from *
-              (1 - clock.elapsedMicroseconds / total.inMicroseconds).clamp(
-                0.0,
-                1.0,
-              ),
-        );
-      } while (clock.elapsed < total);
-      _fadingOut = null;
-    }();
-  }
+  late final _volumeFade = VolumeFade(
+    _player,
+    fade: () => fade,
+    volume: () => volume,
+  );
 
   /// 淡出后新歌没换成（取不到音源、跳过也都失败）：旧歌还在放，音量和进度重新跟着它走，
   /// 不然它静音放下去、放完也不切歌。
   void _releaseHold() {
-    if (!_holdGain) return;
-    _holdGain = false;
-    _setGain(_gainAt(_player.state.position));
     // 淡出期间旧歌放完的事件被忽略了
-    if (_player.state.completed) _onCompleted();
+    if (_volumeFade.release() && _player.state.completed) _onCompleted();
   }
 
   /// 设置里改播放过渡时长，从当前进度起生效。
@@ -290,7 +182,7 @@ class _LocalPlayerController extends PlayerController {
   void setFade(Duration d) {
     fade = d;
     api.setPref(key: PlayerController._fadeKey, value: '${d.inSeconds}');
-    if (!_holdGain) _setGain(_gainAt(_player.state.position));
+    _volumeFade.follow();
     notifyListeners();
   }
 
@@ -1053,21 +945,14 @@ class _LocalPlayerController extends PlayerController {
     actualQuality = src.quality;
     // 链接取到了再淡出，取链接的这段时间旧歌照常放
     if (fadeOut) {
-      await _fadeOutCurrent();
+      await _volumeFade.fadeOut(playing: playing);
       if (stale()) return;
     }
     await _effects.beforeOpen();
     if (stale()) return;
     _attempt = attempt;
-    // 暂停淡到一半就换歌：不再接着淡，新歌照常按进度渐强
-    _pauseRamp++;
-    _pauseGain = 1;
-    // 新歌从静音开始，等进度走起来再渐强
-    _stopFadeTick();
-    _fadePos = start ?? Duration.zero;
-    _fadeClock.reset();
-    _gain = _gainAt(_fadePos);
-    _applyVolume();
+    // 暂停淡到一半就换歌：不再接着淡，新歌从静音开始，等进度走起来再渐强
+    _volumeFade.startSong(start ?? Duration.zero);
     try {
       await _setNetworkTimeout(decoded: ready != null);
       // 改了当场生效，留到最后，免得旧歌最后一下按新歌的增益放
@@ -1082,7 +967,7 @@ class _LocalPlayerController extends PlayerController {
     } finally {
       _opening = false;
       // 过期了由接手的那次切歌放开旧歌的音量
-      if (!stale()) _holdGain = false;
+      if (!stale()) _volumeFade.endHold();
     }
   }
 
@@ -1236,16 +1121,14 @@ class _LocalPlayerController extends PlayerController {
     }
     if (!_player.state.playing) {
       // 从静音开始放，再慢慢升回原来的音量
-      _pauseRamp++;
-      _pauseGain = 0;
-      _applyVolume();
+      _volumeFade.startFromSilence();
       await _player.play();
     } else if (!playing) {
       // 暂停还在淡出时又按了播放：从现在的音量直接升回去
       playing = true;
       notifyListeners();
     }
-    await _rampPause(1);
+    await _volumeFade.rampPause(1);
   }
 
   @override
@@ -1255,9 +1138,9 @@ class _LocalPlayerController extends PlayerController {
       // 按钮先变成暂停，声音淡下去再真正停；中途又按了播放就不停了
       playing = false;
       notifyListeners();
-      if (!await _rampPause(0)) return;
+      if (!await _volumeFade.rampPause(0)) return;
     } else {
-      _pauseRamp++;
+      _volumeFade.cancelPauseRamp();
     }
     await _player.pause();
     // 快放完时按暂停，播放器报的暂停会被当成放完而忽略，这里补上
@@ -1350,7 +1233,7 @@ class _LocalPlayerController extends PlayerController {
     _volumeSave?.cancel();
     _volumeSave = Timer(const Duration(milliseconds: 400), _saveVolume);
     notifyListeners();
-    return _player.setVolume(volume * _gain * _pauseGain);
+    return _volumeFade.apply();
   }
 
   void _saveVolume() {
@@ -1523,7 +1406,7 @@ class _LocalPlayerController extends PlayerController {
     // 退出时正在放的这首也要记上
     _finishPlay(interrupted: true);
     ++_token;
-    _stopFadeTick();
+    _volumeFade.dispose();
     _sleepTimer?.cancel();
     if (_volumeSave != null) {
       _volumeSave!.cancel();
