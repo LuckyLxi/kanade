@@ -625,12 +625,10 @@ class _RenderLyricBlur extends RenderProxyBox {
     if (height == 0) return 0;
     final y = localToGlobal(size.center(Offset.zero), ancestor: viewport).dy;
     if (y + size.height / 2 <= 0 || y - size.height / 2 >= height) return 0;
-    // 当前行停在离顶 30% 的地方，从它往外逐渐变糊。
-    // 往上：8% 高度以内不糊，到顶边最糊。往下留得宽一些：16% 以内不糊，到底边才最糊。
+    // 当前行停在离顶 30% 的地方，从它往外逐渐变糊，紧挨着的上一句下一句也带一点。
+    // 往上糊得快，到离顶 8% 最糊；往下慢一些，到离顶 84% 才最糊。
     final away = y - height * 0.3;
-    final t = away < 0
-        ? (-away - height * 0.08) / (height * 0.22)
-        : (away - height * 0.16) / (height * 0.54);
+    final t = away < 0 ? -away / (height * 0.22) : away / (height * 0.54);
     return (t.clamp(0.0, 1.0) * _strength.value * _maxSteps).round();
   }
 
