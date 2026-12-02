@@ -1,8 +1,10 @@
 #include "software_rendering.h"
 
+#include <d3d10_1.h>
 #include <d3d11.h>
 #include <flutter/standard_method_codec.h>
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <cstring>
 
@@ -13,6 +15,7 @@ constexpr wchar_t kSoftwareRenderingValue[] = L"SoftwareRendering";
 
 decltype(&GetProcAddress) real_get_proc_address = nullptr;
 PFN_D3D11_CREATE_DEVICE real_create_device = nullptr;
+bool use_warp = false;
 
 bool Enabled() {
   DWORD value = 0;
@@ -23,15 +26,33 @@ bool Enabled() {
          value != 0;
 }
 
-HRESULT WINAPI CreateWarpDevice(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE,
-                                UINT flags, const D3D_FEATURE_LEVEL* levels,
-                                UINT level_count, UINT sdk_version,
-                                ID3D11Device** device,
-                                D3D_FEATURE_LEVEL* level,
-                                ID3D11DeviceContext** context) {
-  return real_create_device(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
-                            levels, level_count, sdk_version, device, level,
-                            context);
+HRESULT WINAPI CreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE type,
+                            HMODULE software, UINT flags,
+                            const D3D_FEATURE_LEVEL* levels, UINT level_count,
+                            UINT sdk_version, ID3D11Device** device,
+                            D3D_FEATURE_LEVEL* level,
+                            ID3D11DeviceContext** context) {
+  if (use_warp) {
+    adapter = nullptr;
+    type = D3D_DRIVER_TYPE_WARP;
+    software = nullptr;
+  }
+  HRESULT hr = real_create_device(adapter, type, software, flags, levels,
+                                  level_count, sdk_version, device, level,
+                                  context);
+  // Flutter 3.50's ANGLE lets the raster thread present while the IO thread
+  // uploads images on the same immediate context, which crashes inside the
+  // GPU driver (flutter/flutter#196618). Same mitigation as upstream #196897;
+  // drop this once the engine ships it (3.50.2).
+  if (SUCCEEDED(hr) && device && *device) {
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> immediate;
+    (*device)->GetImmediateContext(&immediate);
+    Microsoft::WRL::ComPtr<ID3D10Multithread> multithread;
+    if (immediate && SUCCEEDED(immediate.As(&multithread))) {
+      multithread->SetMultithreadProtected(TRUE);
+    }
+  }
+  return hr;
 }
 
 FARPROC WINAPI HookedGetProcAddress(HMODULE module, LPCSTR name) {
@@ -39,7 +60,7 @@ FARPROC WINAPI HookedGetProcAddress(HMODULE module, LPCSTR name) {
   if (proc && !IS_INTRESOURCE(name) &&
       std::strcmp(name, "D3D11CreateDevice") == 0) {
     real_create_device = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(proc);
-    return reinterpret_cast<FARPROC>(&CreateWarpDevice);
+    return reinterpret_cast<FARPROC>(&CreateDevice);
   }
   return proc;
 }
@@ -88,13 +109,12 @@ bool PatchImport(HMODULE module, const char* dll, const char* function,
 
 }  // namespace
 
-void ApplySoftwareRendering() {
-  if (!Enabled()) {
-    return;
-  }
+void HookAngleDevice() {
   // The engine has no switch for this. Its ANGLE looks up D3D11CreateDevice
-  // with GetProcAddress at runtime, so hand it one that always creates a WARP
-  // (CPU) device. Flutter's own software renderer is far too slow here.
+  // with GetProcAddress at runtime, so hand it our own, which creates a WARP
+  // (CPU) device when the setting is on. Flutter's own software renderer is
+  // far too slow here.
+  use_warp = Enabled();
   HMODULE engine = GetModuleHandle(L"flutter_windows.dll");
   if (engine) {
     PatchImport(engine, "KERNEL32.dll", "GetProcAddress",

@@ -36,7 +36,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // The Windows Impeller OpenGLES backend allocates gigabytes of transient
   // render targets during player transitions. Keep Windows on Skia.
   project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
-  ApplySoftwareRendering();
+  HookAngleDevice();
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
