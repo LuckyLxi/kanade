@@ -118,6 +118,7 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
   }
 
   (double, FontWeight, bool)? _font;
+  Size? _size;
 
   void _anchorOneFrame() {
     _anchoring = true;
@@ -316,68 +317,75 @@ class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
         ).createShader(r),
         blendMode: BlendMode.dstIn,
         child: LayoutBuilder(
-          builder: (context, c) => ScrollConfiguration(
-            behavior: noScrollbar,
-            child: SingleChildScrollView(
-              controller: _scroll,
-              padding: EdgeInsets.fromLTRB(
-                12,
-                c.maxHeight * 0.3,
-                12,
-                c.maxHeight * 0.6,
-              ),
-              child: _KeepAnchor(
-                anchor: _current >= 0 && _current < _keys.length
-                    ? _keys[_current]
-                    : null,
-                scroll: _scroll,
-                active: () => _anchoring,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (i, line) in lyric.lines.indexed)
-                      // key 挂在平移外面：找当前行位置时不算还没滑完的那段
-                      KeyedSubtree(
-                        key: _keys[i],
-                        child: AnimatedBuilder(
-                          animation: _waveTick,
-                          builder: (_, child) => Transform.translate(
-                            offset: Offset(0, _offset(i)),
-                            child: child,
-                          ),
-                          child: _Line(
-                            line: line,
-                            nextMs: i + 1 < lyric.lines.length
-                                ? lyric.lines[i + 1].timeMs
-                                : null,
-                            distance: _current < 0
-                                ? i + 1
-                                : (i - _current).abs(),
-                            active: i == _current,
-                            wave: () => _offset(i),
-                            romaji: _romajiShown,
-                            translation: _transShown,
-                            wordByWord: wordByWord,
-                            centered: centered,
-                            free: _free,
-                            blur: blur ? _blur : kAlwaysDismissedAnimation,
-                            // 上一波还没滑完又换句：大小明暗也直接接着变，不再停下来等
-                            delay: _free.value || _waveTicker.isActive
-                                ? Duration.zero
-                                : _stagger * _step(i),
-                            style: big,
-                            onTap: () {
-                              _userScrolledAt = DateTime(0);
-                              _player.seek(Duration(milliseconds: line.timeMs));
-                            },
+          builder: (context, c) {
+            // 窗口大小一变上面各行折行跟着变，当前行按在原地，不先跑开再等换句时回正
+            if (_size != null && _size != c.biggest) _anchorOneFrame();
+            _size = c.biggest;
+            return ScrollConfiguration(
+              behavior: noScrollbar,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  c.maxHeight * 0.3,
+                  12,
+                  c.maxHeight * 0.6,
+                ),
+                child: _KeepAnchor(
+                  anchor: _current >= 0 && _current < _keys.length
+                      ? _keys[_current]
+                      : null,
+                  scroll: _scroll,
+                  active: () => _anchoring,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, line) in lyric.lines.indexed)
+                        // key 挂在平移外面：找当前行位置时不算还没滑完的那段
+                        KeyedSubtree(
+                          key: _keys[i],
+                          child: AnimatedBuilder(
+                            animation: _waveTick,
+                            builder: (_, child) => Transform.translate(
+                              offset: Offset(0, _offset(i)),
+                              child: child,
+                            ),
+                            child: _Line(
+                              line: line,
+                              nextMs: i + 1 < lyric.lines.length
+                                  ? lyric.lines[i + 1].timeMs
+                                  : null,
+                              distance: _current < 0
+                                  ? i + 1
+                                  : (i - _current).abs(),
+                              active: i == _current,
+                              wave: () => _offset(i),
+                              romaji: _romajiShown,
+                              translation: _transShown,
+                              wordByWord: wordByWord,
+                              centered: centered,
+                              free: _free,
+                              blur: blur ? _blur : kAlwaysDismissedAnimation,
+                              // 上一波还没滑完又换句：大小明暗也直接接着变，不再停下来等
+                              delay: _free.value || _waveTicker.isActive
+                                  ? Duration.zero
+                                  : _stagger * _step(i),
+                              style: big,
+                              onTap: () {
+                                _userScrolledAt = DateTime(0);
+                                _player.seek(
+                                  Duration(milliseconds: line.timeMs),
+                                );
+                              },
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
