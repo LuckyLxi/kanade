@@ -908,8 +908,57 @@ class _Sweep extends StatefulWidget {
   State<_Sweep> createState() => _SweepState();
 }
 
-class _SweepState extends State<_Sweep> {
+class _SweepState extends State<_Sweep> with SingleTickerProviderStateMixin {
   _SweepText? _text;
+
+  // 播放器几十毫秒才报一次进度。两次之间按经过的时间往前推，
+  // 每个字到点就亮，唱完的句子在换句前已经全亮，换句时不会一下变白
+  late final PlayerController _player = context.read<PlayerController>();
+  late final Ticker _ticker = createTicker((_) => _advance());
+  final _clock = Stopwatch()..start();
+  final _ms = ValueNotifier<double>(0);
+  Duration? _reported;
+  int _reportedAt = 0;
+
+  /// [_ms] 比它所依据的那次进度多推了多少毫秒。
+  int _lead = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _player.position.addListener(_advance);
+    _player.addListener(_onPlaying);
+    _onPlaying();
+    _advance();
+  }
+
+  // 和 LyricsFeed 一样：缓冲、加载时进度不走；暂停淡出时 playing 已是 false，进度还在走
+  bool get _moving =>
+      _player.advancing && !_player.buffering && !_player.loading;
+
+  void _onPlaying() {
+    final moving = _moving;
+    if (moving == _ticker.isActive) return;
+    // 停着的那段时间不能算进往前推的量，否则一恢复就跳出去一截
+    _reportedAt = _clock.elapsedMilliseconds;
+    moving ? _ticker.start() : _ticker.stop();
+  }
+
+  void _advance() {
+    final pos = _player.position.value;
+    if (pos != _reported) {
+      _reported = pos;
+      _reportedAt = _clock.elapsedMilliseconds;
+    }
+    final ahead = _ticker.isActive
+        ? min(_clock.elapsedMilliseconds - _reportedAt, 300)
+        : 0;
+    final ms = (pos.inMilliseconds + ahead).toDouble();
+    // 推过头后播放器报回来的会小一点，少得不超过推过的量就不往回退；再多是拖了进度条，要跟过去
+    if (ms < _ms.value && _ms.value - ms <= _lead) return;
+    _lead = ahead;
+    _ms.value = ms;
+  }
 
   /// 文字、字体和宽度不变就沿用上次的排版，播放进度变化时只重画。
   _SweepText _layout(
@@ -944,13 +993,16 @@ class _SweepState extends State<_Sweep> {
 
   @override
   void dispose() {
+    _player.position.removeListener(_advance);
+    _player.removeListener(_onPlaying);
+    _ticker.dispose();
+    _ms.dispose();
     _text?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final player = context.read<PlayerController>();
     final line = widget.line;
     final words = widget.words;
     // 行间隔太长（间奏）时只按 6 秒算，避免长时间半亮
@@ -958,9 +1010,9 @@ class _SweepState extends State<_Sweep> {
       800,
       6000,
     );
-    double progress(Duration pos) => words.isEmpty
-        ? ((pos.inMilliseconds - line.timeMs) / span).clamp(0.0, 1.0)
-        : _sungChars(words, pos.inMilliseconds);
+    double progress(double ms) => words.isEmpty
+        ? ((ms - line.timeMs) / span).clamp(0.0, 1.0)
+        : _sungChars(words, ms);
     // 自己排版不会自动带上主题字体、字号缩放和语言（中文标点选哪套字体），要和旁边用 Text 的行一致
     final style = DefaultTextStyle.of(context).style.merge(widget.style);
     final scaler = MediaQuery.textScalerOf(context);
@@ -972,13 +1024,13 @@ class _SweepState extends State<_Sweep> {
         return Semantics(
           label: line.text,
           child: ValueListenableBuilder(
-            valueListenable: player.position,
-            builder: (_, pos, _) => TweenAnimationBuilder<double>(
-              tween: Tween(end: progress(pos)),
-              duration: const Duration(milliseconds: 250),
-              builder: (_, v, _) => CustomPaint(
-                size: Size(text.lit.width, text.lit.height),
-                painter: _SweepPainter(text, v, byChars: words.isNotEmpty),
+            valueListenable: _ms,
+            builder: (_, ms, _) => CustomPaint(
+              size: Size(text.lit.width, text.lit.height),
+              painter: _SweepPainter(
+                text,
+                progress(ms),
+                byChars: words.isNotEmpty,
               ),
             ),
           ),
@@ -1174,7 +1226,7 @@ class _SweepPainter extends CustomPainter {
 }
 
 /// 唱到第几个字，可以是小数：唱完的字全算上，正在唱的按时间算一部分。
-double _sungChars(List<LyricWord> words, int ms) {
+double _sungChars(List<LyricWord> words, double ms) {
   var chars = 0.0;
   for (final w in words) {
     if (ms < w.startMs) break;
