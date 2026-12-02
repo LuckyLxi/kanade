@@ -18,6 +18,7 @@ import 'play_pause_button.dart';
 import 'player_background.dart';
 import 'player_route.dart';
 import 'playlist_actions.dart';
+import 'quality_menu.dart';
 import 'smooth_scroll.dart';
 import 'song_actions.dart';
 import 'widgets.dart';
@@ -534,16 +535,6 @@ class _DesktopBarContent extends StatelessWidget {
                     ],
                   ),
                 ),
-                IconButton(
-                  tooltip: liked ? l.unlike : l.like,
-                  onPressed: () => toggleLike(context, song),
-                  icon: Icon(
-                    liked
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    color: liked ? scheme.primary : muted,
-                  ),
-                ),
               ],
             ),
           ),
@@ -597,8 +588,18 @@ class _DesktopBarContent extends StatelessWidget {
                         size: 26,
                       ),
                     ),
-                    // 占位，让播放键落在正中
-                    const SizedBox(width: 48),
+                    // 和左边的播放模式一样宽，播放键落在正中
+                    IconButton(
+                      tooltip: liked ? l.unlike : l.like,
+                      onPressed: () => toggleLike(context, song),
+                      icon: Icon(
+                        liked
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        size: 20,
+                        color: liked ? scheme.primary : muted,
+                      ),
+                    ),
                   ],
                 ),
                 ConstrainedBox(
@@ -609,10 +610,11 @@ class _DesktopBarContent extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 260,
+            width: 300,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
+                Flexible(child: _QualityButton(color: muted)),
                 DesktopQueueButton(color: muted),
                 const SizedBox(width: 4),
                 _VolumeControl(iconColor: muted),
@@ -683,8 +685,97 @@ class _DesktopBarIdle extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 260),
+          const SizedBox(width: 300),
         ],
+      ),
+    );
+  }
+}
+
+/// 播放栏右边、队列左边的音质按钮，点开往上长出 [GlassDropdown]，只列这首歌能放的档位。
+class _QualityButton extends StatefulWidget {
+  const _QualityButton({required this.color});
+
+  final Color color;
+
+  @override
+  State<_QualityButton> createState() => _QualityButtonState();
+}
+
+class _QualityButtonState extends State<_QualityButton> {
+  final _menu = GlobalKey<GlassDropdownState<Quality?>>();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.watch<PlayerController>();
+    final l = AppLocalizations.of(context);
+    final options = p.qualityOptions.where((o) => o.available).toList();
+    final shown = shownQuality(p, options);
+    final label = shown == null ? l.quality : qualityLabel(l, shown);
+    final error = p.qualitiesError;
+    final VoidCallback? onTap = p.qualitiesLoading
+        ? null
+        : error != null
+        ? p.refreshQualities
+        : options.isEmpty
+        ? null
+        : () => _menu.currentState?.open();
+    return Tooltip(
+      message: p.qualitiesLoading
+          ? l.qualityLoading
+          : error != null
+          ? l.qualityFailedRetry
+          : options.isEmpty
+          ? l.qualityNoneForSong
+          : '${l.quality} · $label',
+      child: InkWell(
+        onTap: onTap,
+        // 和 GlassDropdown 的按钮同样大小、同样圆角，点下去的水波纹正好是玻璃长出来的形状
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: GlassDropdown<Quality?>(
+            key: _menu,
+            title: l.quality,
+            values: [for (final o in options) o.quality],
+            selected: shown,
+            label: (q) => q == null ? '' : qualityLabel(l, q),
+            onSelected: (q) {
+              if (q != null) unawaited(p.setQuality(q));
+            },
+            child: SizedBox(
+              height: 20,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: widget.color,
+                      ),
+                    ),
+                  ),
+                  if (p.qualitiesLoading)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 5),
+                      child: SizedBox.square(
+                        dimension: 10,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.5,
+                          color: widget.color,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -766,7 +857,7 @@ class _VolumeControl extends StatefulWidget {
 }
 
 class _VolumeControlState extends State<_VolumeControl>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const _sliderWidth = 110.0;
   static const _sliderPadding = 8.0;
 
@@ -792,6 +883,14 @@ class _VolumeControlState extends State<_VolumeControl>
   bool _hovering = false;
   bool _dragging = false;
 
+  /// 点图标静音/取消静音时，音量（声音和音量条一起）滑到目标值，不一下跳过去。
+  late final _ramp = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  )..addListener(_onRamp);
+  double _rampFrom = 0;
+  double _rampTo = 0;
+
   @override
   void initState() {
     super.initState();
@@ -802,8 +901,21 @@ class _VolumeControlState extends State<_VolumeControl>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _shown.dispose();
+    _ramp.dispose();
     super.dispose();
   }
+
+  void _onRamp() {
+    final t = Curves.easeOutCubic.transform(_ramp.value);
+    unawaited(
+      context.read<PlayerController>().setVolume(
+        _rampFrom + (_rampTo - _rampFrom) * t,
+      ),
+    );
+  }
+
+  /// 滑动途中按目标算，图标一点下去就换。
+  bool _muted(double volume) => _ramp.isAnimating ? _rampTo == 0 : volume == 0;
 
   // 气泡位置是 build 时按音量条上一帧的布局算的；窗口大小变了，等这帧排好版再重算
   @override
@@ -844,14 +956,22 @@ class _VolumeControlState extends State<_VolumeControl>
   }
 
   void _toggleMute(PlayerController p) {
-    if (p.volume > 0) {
-      api.setPref(key: _unmutedVolumeKey, value: p.volume.toStringAsFixed(1));
-      unawaited(p.setVolume(0));
+    final double target;
+    if (!_muted(p.volume)) {
+      // 取消静音还没滑完又点了静音，记下要回到的音量而不是半路的值
+      final before = _ramp.isAnimating ? _rampTo : p.volume;
+      api.setPref(key: _unmutedVolumeKey, value: before.toStringAsFixed(1));
+      target = 0;
     } else {
       final saved = double.tryParse(api.getPref(key: _unmutedVolumeKey) ?? '');
       // 没点过静音、是拖到 0 的，别一下回到最响
-      unawaited(p.setVolume(saved ?? 50));
+      target = saved ?? 50;
     }
+    setState(() {
+      _rampFrom = p.volume;
+      _rampTo = target;
+    });
+    unawaited(_ramp.forward(from: 0));
   }
 
   @override
@@ -860,6 +980,7 @@ class _VolumeControlState extends State<_VolumeControl>
     final volume = context.select<PlayerController, double>((p) => p.volume);
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final muted = _muted(volume);
     return OverlayPortal(
       overlayLocation: OverlayChildLocation.rootOverlay,
       controller: _portal,
@@ -868,14 +989,37 @@ class _VolumeControlState extends State<_VolumeControl>
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: volume == 0 ? l.unmute : l.mute,
+            tooltip: muted ? l.unmute : l.mute,
             onPressed: () => _toggleMute(p),
             iconSize: 20,
             padding: EdgeInsets.zero,
             constraints: BoxConstraints.tight(const Size.square(32)),
-            icon: Icon(
-              volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-              color: widget.iconColor,
+            // 换图标时旧的缩小淡出，新的带一点回弹弹出来
+            icon: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 260),
+              // 回弹只给缩放，透明度不能冲过 1
+              transitionBuilder: (child, animation) => ScaleTransition(
+                scale: Tween(begin: 0.5, end: 1.0).animate(
+                  CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutBack,
+                    reverseCurve: Curves.easeInCubic,
+                  ),
+                ),
+                child: FadeTransition(
+                  opacity: CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOut,
+                    reverseCurve: Curves.easeIn,
+                  ),
+                  child: child,
+                ),
+              ),
+              child: Icon(
+                muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                key: ValueKey(muted),
+                color: widget.iconColor,
+              ),
             ),
           ),
           MouseRegion(
@@ -892,7 +1036,10 @@ class _VolumeControlState extends State<_VolumeControl>
                 value: volume / 100,
                 color: scheme.onSurface,
                 label: l.volume,
-                onChangeStart: (_) => _update(dragging: true),
+                onChangeStart: (_) {
+                  _ramp.stop();
+                  _update(dragging: true);
+                },
                 onChanged: (v) => p.setVolume(v * 100),
                 // 拖动时圆点跟着鼠标，松手时鼠标还在音量条上就还在圆点上
                 onChangeEnd: (_) => _update(hovering: _inside, dragging: false),

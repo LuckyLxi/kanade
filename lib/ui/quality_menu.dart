@@ -11,6 +11,17 @@ import '../player/player_controller.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 
+/// 请求的音质没权限时 Rust 层会自动降级，按钮上显示实际在播的档位；
+/// 还没开始放时按同样的降级顺序，从这首歌可用的档位里推出来。
+Quality? shownQuality(PlayerController p, List<QualityOption> options) {
+  if (p.actualQuality case final actual?) return actual;
+  final available = {for (final option in options) option.quality};
+  for (final q in api.qualityFallback(quality: p.quality)) {
+    if (available.contains(q)) return q;
+  }
+  return null;
+}
+
 /// 音质切换：只列出当前歌曲实际可播放的档位。
 /// 点一下按钮本身会用弹簧动画长成毛玻璃菜单，和音量条同一套质感；选完再缩回按钮。
 class QualityMenu extends StatefulWidget {
@@ -116,7 +127,7 @@ class _QualityMenuState extends State<QualityMenu>
     final options = p.qualityOptions
         .where((option) => option.available)
         .toList();
-    final shown = _shownQuality(p, options);
+    final shown = shownQuality(p, options);
     final label = shown == null ? l.quality : qualityLabel(l, shown);
     // 菜单开着时返回键只关菜单
     return PopScope(
@@ -166,17 +177,6 @@ class _QualityMenuState extends State<QualityMenu>
         ),
       ),
     );
-  }
-
-  /// 请求的音质没权限时 Rust 层会自动降级，按钮上显示实际在播的档位；
-  /// 还没开始放时按同样的降级顺序，从这首歌可用的档位里推出来。
-  Quality? _shownQuality(PlayerController p, List<QualityOption> options) {
-    if (p.actualQuality case final actual?) return actual;
-    final available = {for (final option in options) option.quality};
-    for (final q in api.qualityFallback(quality: p.quality)) {
-      if (available.contains(q)) return q;
-    }
-    return null;
   }
 
   Widget _chipContent(String label, {bool loading = false}) {
