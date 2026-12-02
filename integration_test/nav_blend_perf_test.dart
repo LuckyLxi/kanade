@@ -192,7 +192,7 @@ class _BenchState extends State<_Bench> with SingleTickerProviderStateMixin {
     );
   }
 
-  /// 几何和 home_shell.dart 一致：导航栏胶囊、上方播放条胶囊、底部胶囊。
+  /// 几何和 mobile_chrome.dart 一致：导航栏胶囊、上方播放条胶囊、底部胶囊。
   Widget _chrome(BuildContext context, _Variant v, double t) {
     const navPad = 6.0;
     const navHeight = KanadeGlass.navigationControlHeight + navPad * 2;
