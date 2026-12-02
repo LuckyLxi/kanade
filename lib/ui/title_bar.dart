@@ -39,7 +39,10 @@ late Window appWindow;
 /// 初始化 Rust 和着色器要一会儿，提前显示的话这段时间窗口是白的。
 void showWindowAfterFirstFrame() {
   if (!hasCustomTitleBar) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    // appWindow.show() 是同步 FFI，不等就会抢在首帧发出的 setBackground 之前显示，
+    // 打开动画里露出白底。
+    await WindowFrame._backgroundSet;
     appWindow
       ..show()
       ..focus();
@@ -93,6 +96,7 @@ class WindowFrame extends StatelessWidget {
   final Widget child;
 
   static Color? _background;
+  static Future<void>? _backgroundSet;
 
   /// 窗口打开动画时 Flutter 还没画上内容，露出的是窗口底色，要和页面背景一致才不闪白。
   static void _syncBackground(BuildContext context) {
@@ -100,8 +104,9 @@ class WindowFrame extends StatelessWidget {
     final color = Theme.of(context).scaffoldBackgroundColor;
     if (color == _background) return;
     _background = color;
-    unawaited(
-      DesktopSettings.channel.invokeMethod('setBackground', color.toARGB32()),
+    _backgroundSet = DesktopSettings.channel.invokeMethod(
+      'setBackground',
+      color.toARGB32(),
     );
   }
 
