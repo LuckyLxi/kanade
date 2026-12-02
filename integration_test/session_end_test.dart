@@ -14,7 +14,8 @@ import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
 import 'package:kanade/ui/mine_page.dart';
 import 'package:kanade/ui/session_ended_dialog.dart';
-import 'package:window_manager/window_manager.dart';
+
+import 'harness.dart';
 
 /// 服务器拒绝登录凭证时自动退出并提示原因。用空白数据目录和假凭证，不碰真实登录态。
 /// 各种原因在宽窗口和手机宽度下的截图存到系统临时目录的 kanade_session_end 里。
@@ -33,7 +34,7 @@ void main() {
     if (out.existsSync()) out.deleteSync(recursive: true);
     out.createSync();
     await initApp(dataDir: data.path);
-    await windowManager.setSize(const Size(1280, 800));
+    await setWindowSize(const Size(1280, 800));
     await api.loginWithCookie(cookie: 'uin=1234567890; qm_keyst=Q_H_L_invalid');
 
     final view = tester.binding.renderViews.first;
@@ -96,11 +97,11 @@ void main() {
 
     await showReason('desktop_revoked', SessionEndReason.revoked);
     await showReason('desktop_expired', SessionEndReason.expired);
-    await tester.runAsync(() => windowManager.setSize(const Size(430, 900)));
+    await tester.runAsync(() => setWindowSize(const Size(430, 900)));
     await settle();
     await showReason('phone_revoked', SessionEndReason.revoked);
     await showReason('phone_unknown', SessionEndReason.unknown);
-    await tester.runAsync(() => windowManager.setSize(const Size(1280, 800)));
+    await tester.runAsync(() => setWindowSize(const Size(1280, 800)));
     await settle();
 
     // 其他改成同一样式的弹窗：Cookie 登录（含错误提示）和扫码登录

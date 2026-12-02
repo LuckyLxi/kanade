@@ -17,7 +17,6 @@ import 'package:kanade/ui/theme.dart';
 import 'package:kanade/ui/user_page.dart';
 import 'package:kanade/ui/video_tile.dart';
 import 'package:kanade/ui/widgets.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -39,7 +38,7 @@ void main() {
     });
 
     await initTestApp();
-    await windowManager.setSize(const Size(430, 900));
+    await setWindowSize(const Size(430, 900));
     await tester.pumpWidget(
       AppProviders(
         mediaSession: false,

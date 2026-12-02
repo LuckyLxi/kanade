@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:kanade/ui/desktop_shell.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -30,7 +29,7 @@ void main() {
         tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
     // --dart-define=TAB_NARROW=true：Windows 上把窗口缩窄，走手机布局（底部导航栏）
     if (Platform.isWindows && const bool.fromEnvironment('TAB_NARROW')) {
-      await tester.runAsync(() => windowManager.setSize(const Size(430, 900)));
+      await tester.runAsync(() => setWindowSize(const Size(430, 900)));
       await wait(1000);
     }
     final bar = find.byType(GlassTabBar).evaluate().isNotEmpty

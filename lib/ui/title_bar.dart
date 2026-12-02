@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' show Pointer;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -18,22 +19,30 @@ const titleBarHeight = 32.0;
 /// main 和集成测试都要调用，之后由 [showWindowAfterFirstFrame] 或托盘把窗口叫出来。
 Future<void> setupWindow() async {
   if (!hasCustomTitleBar) return;
-  await windowManager.ensureInitialized();
-  await windowManager.waitUntilReadyToShow(
-    const WindowOptions(
-      titleBarStyle: TitleBarStyle.hidden,
-      minimumSize: Size(400, 560),
-    ),
-  );
+  // Windows 上 getCurrent() 只认活动窗口，找不到还隐藏着的主窗口，句柄由 runner 给。
+  final window = Platform.isWindows
+      ? Window.createWithNativeWindow(
+          Pointer.fromAddress(
+            (await DesktopSettings.channel.invokeMethod<int>('windowHandle'))!,
+          ),
+        )
+      : WindowManager.instance.getCurrent();
+  appWindow = window!
+    ..titleBarStyle = TitleBarStyle.hidden
+    ..minimumSize = const Size(400, 560).toNative();
 }
+
+/// 主窗口，[setupWindow] 之后可用。
+late Window appWindow;
 
 /// 在 runApp 之前调用，等首帧建好再显示窗口。
 /// 初始化 Rust 和着色器要一会儿，提前显示的话这段时间窗口是白的。
 void showWindowAfterFirstFrame() {
   if (!hasCustomTitleBar) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) async {
-    await windowManager.show();
-    await windowManager.focus();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    appWindow
+      ..show()
+      ..focus();
   });
 }
 
@@ -141,7 +150,8 @@ class _TitleBar extends StatefulWidget {
   State<_TitleBar> createState() => _TitleBarState();
 }
 
-class _TitleBarState extends State<_TitleBar> with WindowListener {
+class _TitleBarState extends State<_TitleBar> {
+  late final ListenerId _listener;
   bool _maximized = false;
   bool _focused = true;
   bool _hover = false;
@@ -153,16 +163,14 @@ class _TitleBarState extends State<_TitleBar> with WindowListener {
   @override
   void initState() {
     super.initState();
-    windowManager.addListener(this);
-    windowManager.isMaximized().then((v) {
-      if (mounted) setState(() => _maximized = v);
-    });
+    _maximized = appWindow.isMaximized;
+    _listener = appWindow.addListener(_onWindowEvent);
     SchedulerBinding.instance.addPersistentFrameCallback(_probe);
   }
 
   @override
   void dispose() {
-    windowManager.removeListener(this);
+    appWindow.removeListener(_listener);
     super.dispose();
   }
 
@@ -193,17 +201,21 @@ class _TitleBarState extends State<_TitleBar> with WindowListener {
     }
   }
 
-  @override
-  void onWindowMaximize() => setState(() => _maximized = true);
-  @override
-  void onWindowUnmaximize() => setState(() => _maximized = false);
-  @override
-  void onWindowFocus() => setState(() => _focused = true);
-  @override
-  void onWindowBlur() => setState(() => _focused = false);
+  void _onWindowEvent(WindowEvent event) {
+    if (!mounted) return;
+    switch (event) {
+      case WindowMaximizedEvent() || WindowRestoredEvent():
+        setState(() => _maximized = appWindow.isMaximized);
+      case WindowFocusedEvent():
+        setState(() => _focused = true);
+      case WindowBlurredEvent():
+        setState(() => _focused = false);
+      default:
+    }
+  }
 
   void _toggleMaximize() =>
-      _maximized ? windowManager.unmaximize() : windowManager.maximize();
+      _maximized ? appWindow.unmaximize() : appWindow.maximize();
 
   @override
   Widget build(BuildContext context) {
@@ -222,7 +234,7 @@ class _TitleBarState extends State<_TitleBar> with WindowListener {
           tooltip: l.windowMinimize,
           glyph: _Glyph.minimize,
           color: fg,
-          onPressed: windowManager.minimize,
+          onPressed: appWindow.minimize,
         ),
         _CaptionButton(
           tooltip: _maximized ? l.windowRestore : l.windowMaximize,
@@ -235,7 +247,7 @@ class _TitleBarState extends State<_TitleBar> with WindowListener {
           glyph: _Glyph.close,
           color: fg,
           danger: true,
-          onPressed: windowManager.close,
+          onPressed: appWindow.close,
         ),
       ],
     );
@@ -248,7 +260,7 @@ class _TitleBarState extends State<_TitleBar> with WindowListener {
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onPanStart: (_) => windowManager.startDragging(),
+              onPanStart: (_) => appWindow.startDragging(),
               onDoubleTap: _toggleMaximize,
             ),
           ),

@@ -11,7 +11,6 @@ import 'package:kanade/ui/foryou_settings_page.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
 import 'package:kanade/ui/settings/settings_page.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -40,7 +39,7 @@ void main() {
     String states(List<dynamic> items) => items.map((i) => '${i.title}:${i.fixed ? 'fixed' : i.chosen}').join(' ');
 
     await initTestApp();
-    await windowManager.setSize(const Size(1280, 860));
+    await setWindowSize(const Size(1280, 860));
     await tester.pumpWidget(KanadeGlass.wrap(child: const AppProviders(mediaSession: false, child: KanadeApp())));
     await settle(4000);
 

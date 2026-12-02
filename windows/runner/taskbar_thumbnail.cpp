@@ -251,7 +251,11 @@ void TaskbarThumbnail::HandleMethodCall(
       tips_[i] = Utf16FromUtf8(std::get<std::string>(tips[i]));
     }
     title_ = Utf16FromUtf8(std::get<std::string>(*Find(*args, "title")));
-    SetWindowText(window_, title_.c_str());
+    // nativeapi's subclass drops WS_VISIBLE around WM_SETTEXT, which makes the
+    // taskbar lose the thumbnail buttons, so skip the subclasses here. DWM
+    // draws this window's frame, so DefWindowProc paints no caption itself.
+    DefWindowProc(window_, WM_SETTEXT, 0,
+                  reinterpret_cast<LPARAM>(title_.c_str()));
     UpdateTab();
     UpdateButtons();
     result->Success();

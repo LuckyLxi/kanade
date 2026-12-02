@@ -14,7 +14,6 @@ import 'package:kanade/ui/player_lyrics.dart';
 import 'package:kanade/ui/player_page.dart';
 import 'package:kanade/ui/player_route.dart';
 import 'package:provider/provider.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -57,7 +56,7 @@ void main() {
       tester,
       songKeyword: 'YOASOBI 夜に駆ける',
       setup: Platform.isWindows
-          ? () => windowManager.setSize(const Size(430, 900))
+          ? () => setWindowSize(const Size(430, 900))
           : null,
     );
     final lyric = player.lyric!;

@@ -517,7 +517,10 @@ void DesktopIntegration::HandleMethodCall(
   const std::string& method = call.method_name();
   const EncodableValue* args = call.arguments();
 
-  if (method == "interceptClose") {
+  if (method == "windowHandle") {
+    result->Success(
+        EncodableValue(static_cast<int64_t>(reinterpret_cast<intptr_t>(window_))));
+  } else if (method == "interceptClose") {
     intercept_close_ = std::get<bool>(*args);
     result->Success();
   } else if (method == "hide") {

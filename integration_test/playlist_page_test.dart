@@ -14,7 +14,6 @@ import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/home_shell.dart';
 import 'package:kanade/ui/song_list_page.dart';
 import 'package:kanade/ui/theme.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -41,7 +40,7 @@ void main() {
     }
 
     await initTestApp();
-    await windowManager.setSize(const Size(430, 900));
+    await setWindowSize(const Size(430, 900));
     final found = (await tester.runAsync(
       () => api.search(keyword: '周杰伦', kind: SearchKind.playlist, page: 1, pageSize: 10),
     ))!;

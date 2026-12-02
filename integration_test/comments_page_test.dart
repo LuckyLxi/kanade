@@ -11,7 +11,6 @@ import 'package:kanade/src/rust/api/music.dart' as api;
 import 'package:kanade/src/rust/api/types.dart';
 import 'package:kanade/ui/comments_page.dart';
 import 'package:kanade/ui/theme.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -48,7 +47,7 @@ void main() {
         tester.widgetList(find.byType(CommentTile, skipOffstage: false)).length;
 
     await initTestApp();
-    await windowManager.setSize(const Size(430, 900));
+    await setWindowSize(const Size(430, 900));
     await tester.pumpWidget(
       AppProviders(
         mediaSession: false,

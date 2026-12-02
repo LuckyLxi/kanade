@@ -3,7 +3,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:kanade/ui/desktop_shell.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -16,7 +15,7 @@ void main() {
   testWidgets('播放页首次打开', (tester) async {
     final (_, root) = await launchWithSong(tester);
     Future<void> wait(int ms) => tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
-    await tester.runAsync(() => windowManager.setSize(const Size(1280, 800)));
+    await tester.runAsync(() => setWindowSize(const Size(1280, 800)));
     await wait(1500);
     final report = StringBuffer();
 

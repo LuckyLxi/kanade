@@ -11,7 +11,6 @@ import 'package:kanade/ui/feed_column.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
 import 'package:provider/provider.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -40,7 +39,7 @@ void main() {
     final cards = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Card');
 
     await initTestApp();
-    await windowManager.setSize(const Size(430, 900));
+    await setWindowSize(const Size(430, 900));
     await tester.pumpWidget(KanadeGlass.wrap(child: const AppProviders(mediaSession: false, child: KanadeApp())));
     for (var i = 0; i < 20 && find.byType(FeedColumn, skipOffstage: false).evaluate().isEmpty; i++) {
       await settle(1000);
@@ -97,7 +96,7 @@ void main() {
     await shoot('2_phone_after_tap');
     await tester.runAsync(() => player.pause());
 
-    await windowManager.setSize(const Size(1280, 860));
+    await setWindowSize(const Size(1280, 860));
     await settle(1500);
     await tester.runAsync(() => Scrollable.ensureVisible(tester.element(header)));
     await settle(1500);

@@ -10,7 +10,6 @@ import 'package:kanade/ui/desktop_shell.dart';
 import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/mini_player.dart';
 import 'package:kanade/ui/toast.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -49,7 +48,7 @@ void main() {
 
     void toast(String text, ToastKind kind) => showToast(tester.element(find.byType(DiscoverPage)), text, kind: kind);
 
-    final (_, nav) = await launchWithSong(tester, setup: () => windowManager.setSize(const Size(430, 900)));
+    final (_, nav) = await launchWithSong(tester, setup: () => setWindowSize(const Size(430, 900)));
     final bar = find.byType(MiniPlayer);
     await frames('settle', [800]);
 
@@ -80,7 +79,7 @@ void main() {
 
     // 宽窗口：桌面播放栏上方，内容区居中
     debugDefaultTargetPlatformOverride = null;
-    await tester.runAsync(() => windowManager.setSize(const Size(1280, 800)));
+    await tester.runAsync(() => setWindowSize(const Size(1280, 800)));
     await frames('desktop', [800]);
     toast('缓存已清除', ToastKind.success);
     await frames('desktop_toast', [300]);

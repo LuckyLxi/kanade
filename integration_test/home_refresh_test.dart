@@ -10,7 +10,6 @@ import 'package:kanade/ui/feed_column.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/song_tile.dart';
 import 'package:kanade/ui/widgets.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -49,7 +48,7 @@ void main() {
         .toList();
 
     await initTestApp();
-    await windowManager.setSize(const Size(1280, 860));
+    await setWindowSize(const Size(1280, 860));
     await tester.pumpWidget(KanadeGlass.wrap(child: const AppProviders(mediaSession: false, child: KanadeApp())));
     for (var i = 0; i < 20 && find.byType(SongTile, skipOffstage: false).evaluate().isEmpty; i++) {
       await settle(1000);

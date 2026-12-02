@@ -9,7 +9,9 @@ import 'package:kanade/src/rust/api/music.dart' as api;
 import 'package:kanade/src/rust/api/types.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
+import 'package:kanade/ui/title_bar.dart';
 import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 /// 集成测试用的初始化：把 App 的数据库复制到临时目录再启动，登录态和设置照旧，
 /// 但测试的读写和被 flutter drive 直接杀掉都只落在副本上。
@@ -78,3 +80,7 @@ Future<(PlayerController, NavigatorState)> launchWithSong(
   final nav = Navigator.of(tester.element(find.byType(HomeShell)), rootNavigator: true);
   return (player, nav);
 }
+
+/// 调整主窗口大小（逻辑像素），测试切换窄屏和宽屏布局用。
+Future<void> setWindowSize(Size size) async =>
+    appWindow.setSize(size.toNative(), false);

@@ -14,7 +14,6 @@ import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/mv_page.dart';
 import 'package:kanade/ui/search/search_page.dart';
 import 'package:kanade/ui/sliding_segments.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -56,7 +55,7 @@ void main() {
       key: 'search_history',
       value: jsonEncode(['林俊杰', '陈奕迅 十年', 'YOASOBI', '五月天 倔强', '邓紫棋', 'Taylor Swift', '毛不易', '夜曲', '周杰伦 晴天']),
     );
-    await windowManager.setSize(const Size(430, 900));
+    await setWindowSize(const Size(430, 900));
     await tester.pumpWidget(KanadeGlass.wrap(child: const AppProviders(mediaSession: false, child: KanadeApp())));
     await settle();
 

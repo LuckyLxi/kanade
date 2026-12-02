@@ -14,7 +14,6 @@ import 'package:kanade/ui/home_shell.dart';
 import 'package:kanade/ui/locate_current.dart';
 import 'package:kanade/ui/song_list_page.dart';
 import 'package:kanade/ui/song_tile.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -59,7 +58,7 @@ void main() {
     );
 
     final (player, nav) = await launchWithSong(tester);
-    if (Platform.isWindows) await windowManager.setSize(const Size(430, 900));
+    if (Platform.isWindows) await setWindowSize(const Size(430, 900));
     // 和点进去一样开在标签页里，底下的玻璃导航栏和播放条也跟着画
     final tabNav = const bool.fromEnvironment('LOCATE_ROOT')
         ? nav

@@ -115,7 +115,6 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // window_manager consumes WM_EXITSIZEMOVE, so save before forwarding it.
   if (message == WM_EXITSIZEMOVE || message == WM_CLOSE) {
     SaveWindowPosition(hwnd);
   }

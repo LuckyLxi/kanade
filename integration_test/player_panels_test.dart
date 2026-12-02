@@ -14,7 +14,6 @@ import 'package:kanade/ui/player_detail.dart';
 import 'package:kanade/ui/player_lyrics.dart';
 import 'package:kanade/ui/player_page.dart';
 import 'package:kanade/ui/player_route.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -87,7 +86,7 @@ void main() {
 
     final (player, nav) = await launchWithSong(
       tester,
-      setup: () => windowManager.setSize(const Size(430, 900)),
+      setup: () => setWindowSize(const Size(430, 900)),
     );
     final mode = player.mode;
     // 测试会切换播放模式，结束时把存的值改回去
@@ -215,7 +214,7 @@ void main() {
     await frames('volume_close', [40, 100, 180, 400]);
 
     // 宽窗口：右边默认歌词，队列按钮切换
-    await tester.runAsync(() => windowManager.setSize(const Size(1280, 800)));
+    await tester.runAsync(() => setWindowSize(const Size(1280, 800)));
     await frames('wide', [800]);
     await tester.tap(find.byIcon(Icons.format_list_bulleted_rounded).last);
     await frames('wide_queue', [600]);

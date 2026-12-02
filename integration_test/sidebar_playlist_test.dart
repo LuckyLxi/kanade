@@ -12,7 +12,6 @@ import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
 import 'package:kanade/ui/settings/settings_page.dart';
 import 'package:kanade/ui/song_list_page.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -29,7 +28,7 @@ void main() {
     // 指定一个已登录的数据目录副本时直接用它，免得每次扫码
     const dataDir = String.fromEnvironment('KANADE_TEST_DATA_DIR');
     dataDir.isEmpty ? await initTestApp() : await initApp(dataDir: dataDir);
-    await windowManager.setSize(const Size(1280, 860));
+    await setWindowSize(const Size(1280, 860));
     await tester.pumpWidget(
       ExcludeSemantics(
         excluding: Platform.isWindows,

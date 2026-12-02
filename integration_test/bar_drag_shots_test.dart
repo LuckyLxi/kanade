@@ -11,7 +11,6 @@ import 'package:kanade/ui/desktop_shell.dart';
 import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/mini_player.dart';
 import 'package:kanade/ui/player_route.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -72,7 +71,7 @@ void main() {
       print('SWEEP $name: cover start moved at most ${worst.toStringAsFixed(2)} px');
     }
 
-    await launchWithSong(tester, setup: () => windowManager.setSize(const Size(1280, 800)));
+    await launchWithSong(tester, setup: () => setWindowSize(const Size(1280, 800)));
     await wait(1500);
     await sweep(DesktopPlayerBar.anchor, tester.getTopLeft(find.byType(DesktopPlayerBar)) + const Offset(300, 20), 'desktop');
     // 栏里歌名右边的空白处
@@ -82,7 +81,7 @@ void main() {
     if (const bool.fromEnvironment('DESKTOP_ONLY')) return;
 
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    await tester.runAsync(() => windowManager.setSize(const Size(430, 900)));
+    await tester.runAsync(() => setWindowSize(const Size(430, 900)));
     await wait(1200);
     final bar = find.byType(MiniPlayer);
     // 第一次放歌时是导航栏旁的圆球，点开成胶囊

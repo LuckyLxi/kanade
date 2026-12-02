@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:kanade/ui/player_page.dart';
 import 'package:kanade/ui/player_route.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -21,7 +20,7 @@ void main() {
         tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
     final (_, nav) = await launchWithSong(
       tester,
-      setup: () => windowManager.setSize(const Size(430, 900)),
+      setup: () => setWindowSize(const Size(430, 900)),
     );
     unawaited(nav.push(PlayerRoute()));
     await wait(2500);

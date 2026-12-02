@@ -11,7 +11,6 @@ import 'package:kanade/ui/mini_player.dart';
 import 'package:kanade/ui/player_page.dart';
 import 'package:kanade/ui/player_route.dart';
 import 'package:kanade/ui/quality_menu.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -49,7 +48,7 @@ void main() {
       }
     });
 
-    final (_, nav) = await launchWithSong(tester, setup: () => windowManager.setSize(const Size(430, 900)));
+    final (_, nav) = await launchWithSong(tester, setup: () => setWindowSize(const Size(430, 900)));
     await tester.tap(find.byType(MiniPlayer));
     await wait(800);
     unawaited(nav.push(PlayerRoute(anchor: MiniPlayer.anchor)));

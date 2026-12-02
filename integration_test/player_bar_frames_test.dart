@@ -10,7 +10,6 @@ import 'package:integration_test/integration_test.dart';
 import 'package:kanade/ui/desktop_shell.dart';
 import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/mini_player.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'harness.dart';
 
@@ -68,7 +67,7 @@ void main() {
     // 第一首歌出现：小圆从导航栏右端分裂出来
     final (_, nav) = await launchWithSong(
       tester,
-      setup: () => windowManager.setSize(const Size(430, 900)),
+      setup: () => setWindowSize(const Size(430, 900)),
       onPlay: () => series('appear', [0, 60, 140, 240, 400, 800]),
     );
 
@@ -116,7 +115,7 @@ void main() {
 
     // 宽窗口：桌面播放栏
     debugDefaultTargetPlatformOverride = null;
-    await tester.runAsync(() => windowManager.setSize(const Size(1280, 800)));
+    await tester.runAsync(() => setWindowSize(const Size(1280, 800)));
     await frames('desktop', [800]);
     await tester.tapAt(tester.getTopLeft(find.byType(DesktopPlayerBar)) + const Offset(45, 42));
     await frames('desktop_open', [60, 160, 260, 400, 700]);
