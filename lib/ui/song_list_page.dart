@@ -642,7 +642,11 @@ class _Hero extends SliverPersistentHeaderDelegate {
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (desktop) BlurredCover(d.cover) else Cover(d.cover, radius: 0),
+        // 底边常落在半个像素上，封面和渐变各盖一部分会漏出一条亮线；底边反正是纯背景色，封面不画到底
+        Positioned.fill(
+          bottom: 2,
+          child: desktop ? BlurredCover(d.cover) : Cover(d.cover, radius: 0),
+        ),
         // 底部压暗好放字；收起时整张盖住
         DecoratedBox(
           decoration: BoxDecoration(
