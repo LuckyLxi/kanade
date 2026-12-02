@@ -3,13 +3,11 @@
 > 不会绕过会员、地区限制或歌曲权限。
 
 <p align="center">
-  <img src="docs/screenshots/desktop.webp" width="90%">
-</p>
-<p align="center">
-  <img src="docs/screenshots/desktop-playlist.webp" width="90%">
-</p>
-<p align="center">
   <img src="docs/screenshots/desktop-player.webp" width="90%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop.webp" width="44.5%">
+  <img src="docs/screenshots/desktop-playlist.webp" width="44.5%">
 </p>
 <p align="center">
   <img src="docs/screenshots/discover.jpg" width="22%">
