@@ -355,7 +355,7 @@ double _sharedPhase = 0;
 
 class _PlayerBackgroundState extends State<PlayerBackground>
     with TickerProviderStateMixin {
-  /// 流动相位 0–1，一圈 60 秒。
+  /// 流动相位 0–1，一圈 90 秒。
   final _phase = ValueNotifier<double>(_sharedPhase);
   late final Ticker _ticker = createTicker(_onTick);
   Duration _last = Duration.zero;
@@ -389,7 +389,7 @@ class _PlayerBackgroundState extends State<PlayerBackground>
     final dt = elapsed - _last;
     if (dt < const Duration(milliseconds: 33)) return;
     _last = elapsed;
-    _phase.value = _sharedPhase = (_sharedPhase + dt.inMicroseconds / 60e6) % 1;
+    _phase.value = _sharedPhase = (_sharedPhase + dt.inMicroseconds / 90e6) % 1;
   }
 
   @override
