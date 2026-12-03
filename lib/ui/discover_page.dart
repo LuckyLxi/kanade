@@ -325,31 +325,34 @@ class _PlaylistRow extends StatelessWidget {
   Widget build(BuildContext context) => SliverToBoxAdapter(
     child: SizedBox(
       height: 186,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: playlists.length + (leading == null ? 0 : 1),
-        itemBuilder: (context, i) {
-          if (leading != null) {
-            if (i == 0) return leading!;
-            i--;
-          }
-          final p = playlists[i];
-          return Container(
-            width: _cardWidth,
-            // leading 自己带右边距
-            margin: EdgeInsets.only(left: i == 0 ? 0 : 12),
-            child: PlaylistCard(
-              title: p.title,
-              coverUrl: p.coverUrl,
-              badge: p.playCount > BigInt.zero
-                  ? '▶ ${formatCount(AppLocalizations.of(context), p.playCount.toInt())}'
-                  : null,
-              onTap: () =>
-                  openPage(context, SongListPage.playlist(p.id, p.title)),
-            ),
-          );
-        },
+      child: SmoothScroll(
+        builder: (context, scroll) => ListView.builder(
+          controller: scroll,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: playlists.length + (leading == null ? 0 : 1),
+          itemBuilder: (context, i) {
+            if (leading != null) {
+              if (i == 0) return leading!;
+              i--;
+            }
+            final p = playlists[i];
+            return Container(
+              width: _cardWidth,
+              // leading 自己带右边距
+              margin: EdgeInsets.only(left: i == 0 ? 0 : 12),
+              child: PlaylistCard(
+                title: p.title,
+                coverUrl: p.coverUrl,
+                badge: p.playCount > BigInt.zero
+                    ? '▶ ${formatCount(AppLocalizations.of(context), p.playCount.toInt())}'
+                    : null,
+                onTap: () =>
+                    openPage(context, SongListPage.playlist(p.id, p.title)),
+              ),
+            );
+          },
+        ),
       ),
     ),
   );

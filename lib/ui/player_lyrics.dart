@@ -11,6 +11,7 @@ import '../l10n/l10n_ext.dart';
 import '../player/player_controller.dart';
 import '../settings/lyric_settings.dart';
 import '../src/rust/api/types.dart';
+import 'smooth_scroll.dart';
 
 /// Apple Music 式歌词：大号粗体，当前行从左到右逐渐点亮，
 /// 离当前行越远越暗越模糊。用户手动滚动时调亮歌词并取消模糊，3 秒后恢复自动跟随。
@@ -34,7 +35,7 @@ const _staggerSteps = 8;
 
 class _LyricViewState extends State<LyricView> with TickerProviderStateMixin {
   late final PlayerController _player = context.read<PlayerController>();
-  final _scroll = ScrollController();
+  final _scroll = SmoothScrollController();
   List<GlobalKey> _keys = [];
   Lyric? _lyric;
   int _current = -1;
