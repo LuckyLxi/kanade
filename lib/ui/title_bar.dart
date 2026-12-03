@@ -52,6 +52,17 @@ void showWindowAfterFirstFrame() {
 /// 大于 0 时标题栏进入沉浸模式：按钮平时隐藏，鼠标移到窗口顶部才浮现。
 final _immersive = ValueNotifier<int>(0);
 
+/// 大于 0 时整个标题栏不显示，也不让出顶部位置（视频全屏）。
+final _hidden = ValueNotifier<int>(0);
+
+/// initState / dispose 发生在构建和树锁定期间，这时改 notifier 会让标题栏
+/// setState 报错（标题栏不更新），所以推到这一帧结束后再改。
+void _bump(ValueNotifier<int> notifier, int delta) {
+  SchedulerBinding.instance
+    ..addPostFrameCallback((_) => notifier.value += delta)
+    ..ensureVisualUpdate();
+}
+
 /// 包住需要沉浸式标题栏的页面（播放页），页面存在期间生效。
 class ImmersiveTitleBar extends StatefulWidget {
   const ImmersiveTitleBar({super.key, required this.child});
@@ -63,23 +74,42 @@ class ImmersiveTitleBar extends StatefulWidget {
 }
 
 class _ImmersiveTitleBarState extends State<ImmersiveTitleBar> {
-  // initState / dispose 发生在构建和树锁定期间，这时改 notifier 会让标题栏
-  // setState 报错（标题栏不更新），所以推到这一帧结束后再改。
-  static void _bump(int delta) {
-    SchedulerBinding.instance
-      ..addPostFrameCallback((_) => _immersive.value += delta)
-      ..ensureVisualUpdate();
-  }
-
   @override
   void initState() {
     super.initState();
-    _bump(1);
+    _bump(_immersive, 1);
   }
 
   @override
   void dispose() {
-    _bump(-1);
+    _bump(_immersive, -1);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// 包住全屏页面，页面存在期间整个标题栏隐藏。
+class HiddenTitleBar extends StatefulWidget {
+  const HiddenTitleBar({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<HiddenTitleBar> createState() => _HiddenTitleBarState();
+}
+
+class _HiddenTitleBarState extends State<HiddenTitleBar> {
+  @override
+  void initState() {
+    super.initState();
+    _bump(_hidden, 1);
+  }
+
+  @override
+  void dispose() {
+    _bump(_hidden, -1);
     super.dispose();
   }
 
@@ -115,32 +145,41 @@ class WindowFrame extends StatelessWidget {
     if (!hasCustomTitleBar) return child;
     _syncBackground(context);
     final mq = MediaQuery.of(context);
+    return ValueListenableBuilder(
+      valueListenable: _hidden,
+      builder: (_, hidden, _) => _frame(mq, hidden: hidden > 0),
+    );
+  }
+
+  Widget _frame(MediaQueryData mq, {required bool hidden}) {
+    final top = mq.padding.top + (hidden ? 0 : titleBarHeight);
     return Stack(
       children: [
         MediaQuery(
-          data: mq.copyWith(
-            padding: mq.padding.copyWith(top: mq.padding.top + titleBarHeight),
-          ),
+          data: mq.copyWith(padding: mq.padding.copyWith(top: top)),
           child: child,
         ),
         // MaterialApp.builder 在 Navigator 外面，没有 Overlay，按钮的 Tooltip 需要自己给一个。
         // 只有顶部 32px 能命中，其余区域的点击会落到下面的页面。
         Positioned.fill(
-          child: Overlay(
-            initialEntries: [
-              OverlayEntry(
-                builder: (_) => const Align(
-                  alignment: Alignment.topCenter,
-                  child: SizedBox(
-                    height: titleBarHeight,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: _TitleBar(),
+          child: Offstage(
+            offstage: hidden,
+            child: Overlay(
+              initialEntries: [
+                OverlayEntry(
+                  builder: (_) => const Align(
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      height: titleBarHeight,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: _TitleBar(),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],

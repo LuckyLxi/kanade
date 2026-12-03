@@ -271,21 +271,22 @@ class LocateHighlight extends StatelessWidget {
     final scope = context.dependOnInheritedWidgetOfExactType<_Scope>();
     if (scope == null) return child;
     final color = Theme.of(context).colorScheme.primary;
+    // 闪不闪层级都一样：换了层级这一行会重建，开着的歌曲菜单拿的旧 context 就失效了
     return ValueListenableBuilder<int?>(
       valueListenable: scope.flashIndex,
       child: child,
-      builder: (context, flashing, child) => flashing != index
-          ? child!
-          : AnimatedBuilder(
-              animation: scope.flash,
-              child: child,
-              builder: (context, child) => DecoratedBox(
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.2 * scope.flash.value),
-                ),
-                child: child,
-              ),
-            ),
+      builder: (context, flashing, child) => AnimatedBuilder(
+        animation: flashing == index ? scope.flash : kAlwaysDismissedAnimation,
+        child: child,
+        builder: (context, child) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: flashing == index
+                ? color.withValues(alpha: 0.2 * scope.flash.value)
+                : null,
+          ),
+          child: child,
+        ),
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../src/rust/api/types.dart';
 import 'theme.dart';
+import 'title_bar.dart';
 import 'widgets.dart';
 
 /// 倍速菜单，从快到慢。
@@ -23,6 +25,9 @@ String _rateLabel(double r) =>
 const _menuColor = Color(0xFF1C1C1C);
 const _chipColor = Color(0x8C000000);
 
+/// 静音前的音量，取消静音时恢复。按播放器存：全屏页里另有一份控制层。
+final _beforeMute = Expando<double>();
+
 /// MV 播放器的控制层：点画面显示/隐藏，播放中 3 秒没操作就隐藏。
 /// 右下角是倍速、清晰度和全屏；倍速和清晰度点开后按钮原地向上长成菜单。
 /// 全屏时 media_kit 会用同一个 builder 再建一份，所以清晰度走 [stream] 通知，不靠重建。
@@ -34,6 +39,7 @@ class MvControls extends StatefulWidget {
     required this.streams,
     required this.stream,
     required this.onStream,
+    this.theater,
   });
 
   final Player player;
@@ -43,6 +49,10 @@ class MvControls extends StatefulWidget {
   final List<MvStream> streams;
   final ValueListenable<MvStream?> stream;
   final ValueChanged<MvStream> onStream;
+
+  /// 宽窗口才有：剧场模式开关。有它时按桌面习惯操作——
+  /// 单击画面播放/暂停、双击切剧场（全屏时双击退出全屏），底栏放完整按钮。
+  final ValueNotifier<bool>? theater;
 
   @override
   State<MvControls> createState() => _MvControlsState();
@@ -97,10 +107,54 @@ class _MvControlsState extends State<MvControls> {
     _scheduleHide();
   }
 
+  bool get _desktop => widget.theater != null;
+
+  /// 上一次单击的时间和那时是否在播放，双击时用来撤回第一下。
+  DateTime? _lastTap;
+  bool _playingBeforeTap = false;
+
   void _onTap() {
     if (_menu != null) return _toggleMenu(_menu!);
-    setState(() => _visible = !_visible);
-    if (_visible) _scheduleHide();
+    if (!_desktop) {
+      setState(() => _visible = !_visible);
+      if (_visible) _scheduleHide();
+      return;
+    }
+    // 不用 onDoubleTap：那样每次单击都要等 300ms 才生效。
+    // 单击马上播放/暂停，第二下落在双击时限内就恢复原状态再切剧场
+    final now = DateTime.now();
+    final last = _lastTap;
+    if (last != null && now.difference(last) < kDoubleTapTimeout) {
+      _lastTap = null;
+      _playingBeforeTap ? _player.play() : _player.pause();
+      return _onDoubleTap();
+    }
+    _lastTap = now;
+    _playingBeforeTap = _player.state.playing;
+    _player.playOrPause();
+    _show();
+  }
+
+  void _onDoubleTap() {
+    if (isFullscreen(context)) {
+      unawaited(exitFullscreen(context));
+      return;
+    }
+    widget.theater!.value = !widget.theater!.value;
+    _show();
+  }
+
+  void _volumeBy(double d) {
+    _player.setVolume((_player.state.volume + d).clamp(0, 100));
+    _show();
+  }
+
+  void _toggleMute() {
+    final v = _player.state.volume;
+    if (v > 0) _beforeMute[_player] = v;
+    // 一打开就是 0（音乐音量是 0）时没有可恢复的，给一半，别直接满音量
+    _player.setVolume(v > 0 ? 0 : _beforeMute[_player] ?? 50);
+    _show();
   }
 
   void _toggleMenu(_Menu menu) {
@@ -131,6 +185,14 @@ class _MvControlsState extends State<MvControls> {
         _seekBy(const Duration(seconds: -10));
       case LogicalKeyboardKey.arrowRight:
         _seekBy(const Duration(seconds: 10));
+      case LogicalKeyboardKey.arrowUp:
+        _volumeBy(5);
+      case LogicalKeyboardKey.arrowDown:
+        _volumeBy(-5);
+      case LogicalKeyboardKey.keyM:
+        _toggleMute();
+      case LogicalKeyboardKey.keyF:
+        toggleFullscreen(context);
       case LogicalKeyboardKey.escape when isFullscreen(context):
         exitFullscreen(context);
       default:
@@ -142,7 +204,7 @@ class _MvControlsState extends State<MvControls> {
   @override
   Widget build(BuildContext context) {
     final fullscreen = isFullscreen(context);
-    return Focus(
+    final controls = Focus(
       autofocus: true,
       onKeyEvent: _onKey,
       // media_kit 的全屏路由包的是 flutter/material 的旧 Material，
@@ -185,14 +247,22 @@ class _MvControlsState extends State<MvControls> {
                           padding: EdgeInsets.all(fullscreen ? 12 : 8),
                           child: Column(
                             children: [
-                              _TopBar(title: fullscreen ? widget.title : null),
+                              _titleBar(fullscreen),
                               Expanded(
                                 child: _buffering
                                     ? const SizedBox()
                                     : _center(fullscreen),
                               ),
                               _SeekBar(_player, onSeek: _show),
-                              _bottomRow(fullscreen),
+                              // 全屏时按钮放大，鼠标好点
+                              IconButtonTheme(
+                                data: IconButtonThemeData(
+                                  style: IconButton.styleFrom(
+                                    iconSize: fullscreen ? 30 : null,
+                                  ),
+                                ),
+                                child: _bottomRow(fullscreen),
+                              ),
                             ],
                           ),
                         ),
@@ -205,6 +275,20 @@ class _MvControlsState extends State<MvControls> {
           ),
         ),
       ),
+    );
+    // 全屏时窗口标题栏的三个按钮也藏起来
+    return fullscreen ? HiddenTitleBar(child: controls) : controls;
+  }
+
+  /// 全屏和剧场模式下资料栏不在，标题放到左上角。
+  Widget _titleBar(bool fullscreen) {
+    final theater = widget.theater;
+    if (theater == null || fullscreen) {
+      return _TopBar(title: fullscreen ? widget.title : null);
+    }
+    return ValueListenableBuilder(
+      valueListenable: theater,
+      builder: (_, on, _) => _TopBar(title: on ? widget.title : null),
     );
   }
 
@@ -222,26 +306,62 @@ class _MvControlsState extends State<MvControls> {
           color: _chipColor,
           shape: BoxShape.circle,
         ),
-        child: Icon(
+        child: _SwapIcon(
           _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          color: Colors.white,
           size: size * 0.6,
         ),
       ),
     );
-    return Center(child: play);
+    if (!_desktop) return Center(child: play);
+    // 桌面底栏有播放键，中间只在暂停时提示，缩放淡入淡出。
+    // 不接点击：双击时第二下会落在刚浮出来的它上面，得交给画面判断双击
+    return Center(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: _playing ? 0 : 1,
+          duration: const Duration(milliseconds: 180),
+          child: AnimatedScale(
+            scale: _playing ? 0.7 : 1,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: play,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _bottomRow(bool fullscreen) {
-    final timeStyle = const TextStyle(
-      fontSize: 12,
+    final timeStyle = TextStyle(
+      fontSize: fullscreen ? 14 : 12,
       color: Colors.white,
       fontFeatures: [FontFeature.tabularFigures()],
     );
     return SizedBox(
-      height: 30,
+      height: fullscreen ? 48 : 30,
       child: Row(
         children: [
+          if (_desktop) ...[
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: _SwapIcon(
+                _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              ),
+              onPressed: () {
+                _player.playOrPause();
+                _show();
+              },
+            ),
+            _barButton(
+              Icons.replay_10_rounded,
+              () => _seekBy(const Duration(seconds: -10)),
+            ),
+            _barButton(
+              Icons.forward_10_rounded,
+              () => _seekBy(const Duration(seconds: 10)),
+            ),
+            _Volume(_player, onMute: _toggleMute, onChange: _show),
+          ],
           const SizedBox(width: 4),
           StreamBuilder<Duration>(
             stream: _player.stream.position,
@@ -262,6 +382,7 @@ class _MvControlsState extends State<MvControls> {
               open: _menu == _Menu.rate,
               onToggle: () => _toggleMenu(_Menu.rate),
               onSelected: _player.setRate,
+              large: fullscreen,
             ),
           ),
           if (widget.streams.length > 1) ...[
@@ -275,9 +396,18 @@ class _MvControlsState extends State<MvControls> {
                 open: _menu == _Menu.quality,
                 onToggle: () => _toggleMenu(_Menu.quality),
                 onSelected: widget.onStream,
+                large: fullscreen,
               ),
             ),
           ],
+          if (_desktop && !fullscreen)
+            ValueListenableBuilder(
+              valueListenable: widget.theater!,
+              builder: (_, on, _) => _barButton(
+                on ? Icons.view_sidebar_outlined : Icons.crop_16_9_rounded,
+                () => widget.theater!.value = !on,
+              ),
+            ),
           IconButton(
             visualDensity: VisualDensity.compact,
             color: Colors.white,
@@ -292,6 +422,160 @@ class _MvControlsState extends State<MvControls> {
       ),
     );
   }
+
+  Widget _barButton(IconData icon, VoidCallback onPressed) => IconButton(
+    visualDensity: VisualDensity.compact,
+    color: Colors.white,
+    icon: _SwapIcon(icon),
+    onPressed: () {
+      onPressed();
+      _show();
+    },
+  );
+}
+
+/// 音量键：点一下静音，鼠标移上去在右边展开滑条。
+class _Volume extends StatefulWidget {
+  const _Volume(this.player, {required this.onMute, required this.onChange});
+
+  final Player player;
+  final VoidCallback onMute;
+  final VoidCallback onChange;
+
+  @override
+  State<_Volume> createState() => _VolumeState();
+}
+
+class _VolumeState extends State<_Volume> {
+  static const _width = 72.0;
+  bool _hover = false;
+
+  /// 拖动时鼠标偏出去也不收起滑条。
+  bool _dragging = false;
+
+  void _set(Offset p) {
+    widget.player.setVolume((p.dx / _width * 100).clamp(0, 100));
+    widget.onChange();
+  }
+
+  /// 拖到 0 也算静音，取消静音回到按下之前的音量。
+  void _remember() {
+    final v = widget.player.state.volume;
+    if (v > 0) _beforeMute[widget.player] = v;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: StreamBuilder<double>(
+        stream: widget.player.stream.volume,
+        initialData: widget.player.state.volume,
+        builder: (_, snap) {
+          final v = snap.data! / 100;
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                color: Colors.white,
+                icon: _SwapIcon(
+                  v == 0
+                      ? Icons.volume_off_rounded
+                      : v < 0.5
+                      ? Icons.volume_down_rounded
+                      : Icons.volume_up_rounded,
+                ),
+                onPressed: widget.onMute,
+              ),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: _hover || _dragging ? _width : 0,
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    minWidth: _width,
+                    maxWidth: _width,
+                    child: Listener(
+                      onPointerDown: (_) => _remember(),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (d) => _set(d.localPosition),
+                        onHorizontalDragStart: (d) {
+                          setState(() => _dragging = true);
+                          _set(d.localPosition);
+                        },
+                        onHorizontalDragUpdate: (d) => _set(d.localPosition),
+                        onHorizontalDragEnd: (_) =>
+                            setState(() => _dragging = false),
+                        onHorizontalDragCancel: () =>
+                            setState(() => _dragging = false),
+                        child: SizedBox(
+                          height: 24,
+                          child: CustomPaint(painter: _VolumePainter(v)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 换图标时旧的缩小淡出、新的放大淡入（播放/暂停、静音）。
+class _SwapIcon extends StatelessWidget {
+  const _SwapIcon(this.icon, {this.size});
+
+  final IconData icon;
+  final double? size;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 200),
+    switchInCurve: Curves.easeOutBack,
+    switchOutCurve: Curves.easeInCubic,
+    transitionBuilder: (child, a) => FadeTransition(
+      opacity: a,
+      child: ScaleTransition(
+        scale: a.drive(Tween(begin: 0.5, end: 1)),
+        child: child,
+      ),
+    ),
+    child: Icon(icon, key: ValueKey(icon), color: Colors.white, size: size),
+  );
+}
+
+class _VolumePainter extends CustomPainter {
+  _VolumePainter(this.value);
+
+  final double value;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    RRect bar(double f) => RRect.fromLTRBR(
+      0,
+      y - 1.5,
+      size.width * f,
+      y + 1.5,
+      const Radius.circular(1.5),
+    );
+    canvas.drawRRect(
+      bar(1),
+      Paint()..color = Colors.white.withValues(alpha: 0.3),
+    );
+    canvas.drawRRect(bar(value), Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(_VolumePainter old) => old.value != value;
 }
 
 /// 左上角返回；全屏时返回是退出全屏，旁边带标题。
@@ -305,7 +589,7 @@ class _TopBar extends StatelessWidget {
     return Row(
       children: [
         GestureDetector(
-          onTap: () => title != null
+          onTap: () => isFullscreen(context)
               ? exitFullscreen(context)
               : Navigator.of(context).maybePop(),
           child: Container(
@@ -355,6 +639,7 @@ class _SeekBarState extends State<_SeekBar> {
   late Duration _duration = widget.player.state.duration;
   late Duration _buffer = widget.player.state.buffer;
   double? _drag;
+  double? _hover;
 
   @override
   void initState() {
@@ -390,7 +675,9 @@ class _SeekBarState extends State<_SeekBar> {
         final width = constraints.maxWidth - inset * 2;
         double at(Offset p) => ((p.dx - inset) / width).clamp(0, 1);
         final played = _drag ?? _fraction(_position);
-        return GestureDetector(
+        // 鼠标停在进度条上时在上方显示那个位置的时间
+        final tip = _hover == null ? null : (_drag ?? _hover!);
+        final bar = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (d) => _seekTo(at(d.localPosition)),
           onHorizontalDragStart: (d) =>
@@ -412,6 +699,47 @@ class _SeekBarState extends State<_SeekBar> {
                 inset: inset,
               ),
             ),
+          ),
+        );
+        return MouseRegion(
+          onHover: (e) => setState(() => _hover = at(e.localPosition)),
+          onExit: (_) => setState(() => _hover = null),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              bar,
+              if (tip != null)
+                Positioned(
+                  bottom: 22,
+                  left: (inset + width * tip).clamp(
+                    24,
+                    constraints.maxWidth - 24,
+                  ),
+                  child: FractionalTranslation(
+                    translation: const Offset(-0.5, 0),
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _menuColor,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          formatDuration(_duration * tip),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         );
       },
@@ -478,6 +806,7 @@ class _MorphMenu<T> extends StatefulWidget {
     required this.open,
     required this.onToggle,
     required this.onSelected,
+    this.large = false,
   });
 
   final List<T> items;
@@ -487,21 +816,22 @@ class _MorphMenu<T> extends StatefulWidget {
   final VoidCallback onToggle;
   final ValueChanged<T> onSelected;
 
+  /// 全屏时用大一号，鼠标好点。
+  final bool large;
+
   @override
   State<_MorphMenu<T>> createState() => _MorphMenuState<T>();
 }
 
 class _MorphMenuState<T> extends State<_MorphMenu<T>>
     with SingleTickerProviderStateMixin {
-  static const _chipHeight = 26.0;
-  static const _rowHeight = 32.0;
   static const _pad = 4.0;
-  static const _minWidth = 72.0;
   static const _menuRadius = 16.0;
-  static const _textStyle = TextStyle(
-    fontSize: 12,
-    fontWeight: FontWeight.w600,
-  );
+  double get _chipHeight => widget.large ? 34 : 26;
+  double get _rowHeight => widget.large ? 40 : 32;
+  double get _minWidth => widget.large ? 88 : 72;
+  TextStyle get _textStyle =>
+      TextStyle(fontSize: widget.large ? 14 : 12, fontWeight: FontWeight.w600);
 
   // 展开带一点回弹，收起不回弹、干脆利落
   static final _openSpring = SpringDescription.withDampingRatio(
@@ -597,7 +927,7 @@ class _MorphMenuState<T> extends State<_MorphMenu<T>>
               key: _chipKey,
               height: _chipHeight,
               alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: EdgeInsets.symmetric(horizontal: widget.large ? 14 : 10),
               decoration: const ShapeDecoration(
                 color: _chipColor,
                 shape: StadiumBorder(),
