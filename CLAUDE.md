@@ -14,7 +14,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 - Every API error passes through `api_error()`, which maps it to an `ApiError` code (`rust/src/api/error.rs`; its `Display`/`From` impls sit in `crate::qq::error` so frb doesn't scan them) that Dart translates, and calls `client::suspect_session()` when the server rejects auth. New API functions should use the same `.map_err(api_error)` pattern.
 - Rust pushes events to Dart through frb `StreamSink` parameters (`watch_downloads`, `watch_session_end`, update progress, device-capture PCM).
 - After changing anything in `rust/src/api/`, run `flutter_rust_bridge_codegen generate`. Dart imports the generated code as `src/rust/api/music.dart as api`.
-- `rust/src/qq/client.rs` is the single place for the network client, login session (`Session`: uin/musickey/login_type) and request signing (`sign.rs`). `store.rs` is one SQLite DB (`kanade.db` in the app support dir) that holds API response cache, song cache index and key-value prefs, login included.
+- `rust/src/qq/client.rs` is the single place for the network client, login session (`Session`: uin/musickey/login_type) and request signing (`sign.rs`). `store.rs` is one SQLite DB (`kanade.db` in the app support dir) that holds API response cache, song cache index and key-value prefs, login included. The stored login is sealed by `secret.rs` (DPAPI on Windows; on Android AES-GCM with a Keystore-derived key that `SessionKey.kt` hands to Rust before the Flutter engine loads the library), so a `kanade.db` moved to another Windows user or device reads as logged out.
 
 ### Startup and state
 
@@ -52,7 +52,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 ### Windows desktop integration
 
 - Tray, close-to-tray, global hotkeys and start-at-login live in `lib/desktop/` (`DesktopIntegration`, `DesktopSettings`) and talk to `windows/runner/desktop_integration.cpp` over the `kanade/desktop` MethodChannel. The native side forwards close clicks, tray menu and hotkeys; Dart pushes tray tooltip and menu text.
-- Other runner pieces: `taskbar_thumbnail.cpp` (taskbar hover preview with cover and prev/play/next, `kanade/taskbar`, Dart side `lib/player/taskbar_thumbnail.dart`) and `software_rendering.cpp` (`kanade/rendering`; a registry flag read at startup in `main.cpp` that hooks the engine's `GetProcAddress` so ANGLE gets a WARP device).
+- Other runner pieces: `taskbar_thumbnail.cpp` (taskbar hover preview with cover and prev/play/next, `kanade/taskbar`, Dart side `lib/player/taskbar_thumbnail.dart`) and `software_rendering.cpp` (`kanade/rendering`; a registry flag read at startup in `main.cpp` that hooks the engine's `GetProcAddress` so ANGLE gets a WARP device; the same file turns on D3D11 multithread protection for ANGLE's device as a local Flutter 3.50 crash workaround, to drop once the engine ships it in 3.50.2).
 
 ### Lyrics window (Windows desktop lyrics / Android floating lyrics)
 
