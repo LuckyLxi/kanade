@@ -28,6 +28,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 - Shared logic in the abstract `PlayerController`: the queue and position persist through `PlayerSessionStore` (prefs `last_session` / `last_session_queue`; the queue is rewritten only when it is replaced), and smart shuffle ordering comes from `smart_shuffle.dart` (play history scoring, singer spacing). Recommendations mixed into 我喜欢 come from `liked_recommend.dart`.
 - `_LocalPlayerController` delegates to helpers: `MpvAudioEffects` (`audio_effects.dart`) adds and removes float output and the equalizer as mpv `af` filters labelled `@kanade*` through `native.command`, and sets volume normalization through mpv's `replaygain-fallback` property (this libmpv has no ffmpeg `volume` filter); `VolumeFade` (`volume_fade.dart`) multiplies fade-in/out on top of the user's volume.
+- MV (`lib/ui/mv_page.dart`, detail from `rust/src/qq/mv.rs`) has its own media_kit `Player` + `VideoController` that opens the stream URL directly, outside `PlayerController` and the audio cache relay; opening it pauses `PlayerController`.
 
 ### Audio sources and caching
 
