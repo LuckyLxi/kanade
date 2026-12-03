@@ -307,10 +307,6 @@ pub fn list() -> Vec<DownloadItem> {
     records().iter().filter_map(|(_, r)| r.item()).collect()
 }
 
-pub fn get(mid: &str) -> Option<DownloadItem> {
-    load(mid)?.item()
-}
-
 pub fn concurrency() -> u32 {
     core()
         .store

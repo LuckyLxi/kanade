@@ -5,30 +5,18 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../data/song_json.dart';
-import '../player/android_playback_connection.dart';
-import '../player/playback_messages.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 
 /// 下载列表和进度。记录在 Rust 的数据库里，这里只是一份跟着改动更新的副本。
-/// Android 上下载在播放进程里跑：命令经 [_remote] 发过去，改了哪首从它的推送里回来。
 class DownloadController extends ChangeNotifier {
-  DownloadController([this._remote]) {
+  DownloadController() {
     _reload();
-    _subs = switch (_remote) {
-      final remote? => [
-        remote.downloads.listen(_onRemote),
-        // 播放进程重启过，可能都变了
-        remote.restarts.listen((_) => _onRemote(null)),
-      ],
-      null => [api.watchDownloads().listen(_onEvent)],
-    };
+    _sub = api.watchDownloads().listen(_onEvent);
   }
 
-  final AndroidPlaybackConnection? _remote;
   final _items = <String, DownloadItem>{};
-  late final List<StreamSubscription<Object?>> _subs;
+  late final StreamSubscription<DownloadEvent> _sub;
   late int concurrency = api.getDownloadConcurrency();
   late bool wifiOnly = api.getDownloadWifiOnly();
 
@@ -94,40 +82,16 @@ class DownloadController extends ChangeNotifier {
     }
   }
 
-  // 两个进程共用一个数据库，播放进程写完记录才通知，这边直接读
-  void _onRemote(String? mid) {
-    if (mid == null) {
-      _reload();
-      notifyListeners();
-    } else if (api.getDownload(mid: mid) case final d?) {
-      _put(d);
-    } else {
-      _drop(mid);
-    }
-  }
+  Future<void> download(List<Song> songs, Quality quality) =>
+      api.downloadSongs(songs: songs, quality: quality);
 
-  Future<void> download(List<Song> songs, Quality quality) => switch (_remote) {
-    final r? => r.call(PlaybackOp.download, [
-      songs.map(songToJson).toList(),
-      quality.name,
-    ]),
-    null => api.downloadSongs(songs: songs, quality: quality),
-  };
-
-  Future<void> pause(List<String> mids) => switch (_remote) {
-    final r? => r.call(PlaybackOp.pauseDownloads, mids),
-    null => api.pauseDownloads(mids: mids),
-  };
+  Future<void> pause(List<String> mids) => api.pauseDownloads(mids: mids);
 
   /// 继续暂停的、重试失败的。
-  Future<void> resume(List<String> mids) => switch (_remote) {
-    final r? => r.call(PlaybackOp.resumeDownloads, mids),
-    null => api.resumeDownloads(mids: mids),
-  };
+  Future<void> resume(List<String> mids) => api.resumeDownloads(mids: mids);
 
   /// 按下载文件夹里的文件补回记录（重装后用），返回补回的首数。
   /// Android 上要先授权读文件夹，用户拒绝时返回 null。
-  /// 两个进程共用数据库，在这边做完直接重读。
   Future<int?> restore() async {
     if (Platform.isAndroid &&
         await const MethodChannel('kanade/downloads')
@@ -141,27 +105,18 @@ class DownloadController extends ChangeNotifier {
     return n;
   }
 
-  Future<void> remove(String mid) => switch (_remote) {
-    final r? => r.call(PlaybackOp.removeDownload, mid),
-    null => api.removeDownload(mid: mid),
-  };
+  Future<void> remove(String mid) => api.removeDownload(mid: mid);
 
   Future<void> setConcurrency(int n) {
     concurrency = n;
     notifyListeners();
-    return switch (_remote) {
-      final r? => r.call(PlaybackOp.downloadConcurrency, n),
-      null => api.setDownloadConcurrency(n: n),
-    };
+    return api.setDownloadConcurrency(n: n);
   }
 
   Future<void> setWifiOnly(bool on) {
     wifiOnly = on;
     notifyListeners();
-    return switch (_remote) {
-      final r? => r.call(PlaybackOp.downloadWifiOnly, on),
-      null => api.setDownloadWifiOnly(enabled: on),
-    };
+    return api.setDownloadWifiOnly(enabled: on);
   }
 
   void setDir(String path) {
@@ -178,9 +133,7 @@ class DownloadController extends ChangeNotifier {
 
   @override
   void dispose() {
-    for (final sub in _subs) {
-      unawaited(sub.cancel());
-    }
+    unawaited(_sub.cancel());
     super.dispose();
   }
 }

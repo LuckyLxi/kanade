@@ -22,9 +22,6 @@ class _Auth extends ChangeNotifier implements AuthController {
   bool get loggedIn => user != null;
 
   @override
-  void reloadSession() => notifyListeners();
-
-  @override
   void onLoggedIn(UserInfo u) {
     user = u;
     notifyListeners();
@@ -86,12 +83,12 @@ void main() {
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNull,
     );
-    expect(find.text('已关注'), findsNothing);
+    expect(find.text('已关注').hitTestable(), findsNothing);
     await tester.tap(find.text('关注'));
     expect(calls, 1);
     pending.complete();
     await tester.pumpAndSettle();
-    expect(find.text('已关注'), findsOneWidget);
+    expect(find.text('已关注').hitTestable(), findsOneWidget);
   });
 
   testWidgets('failed follow retains the previous state and offers retry', (
@@ -100,7 +97,7 @@ void main() {
     await _show(tester, _Auth(), (_) async => throw StateError('rejected'));
     await tester.tap(find.text('关注'));
     await tester.pump();
-    expect(find.text('已关注'), findsNothing);
+    expect(find.text('已关注').hitTestable(), findsNothing);
     expect(
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNotNull,

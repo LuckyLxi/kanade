@@ -19,17 +19,13 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 ### Startup and state
 
 - `lib/main.dart` → `initApp()` in `lib/app.dart`: MediaKit, `RustLib.init()`, window setup, `api.initCore(dataDir)`, glass shader warm-up. Integration tests call the same `initApp` with a copied data dir (`integration_test/harness.dart` `initTestApp`) so they never touch the live `kanade.db`.
-- `api.initCore` = `initUiCore` (SQLite store + download stage) plus the audio cache. Init is composed there in the API layer, not in `client.rs`.
-- State uses `provider` `ChangeNotifier`s wired in `AppProviders`: `LocaleController`, `ThemeController`, `LyricSettings`, `DesktopSettings`, `LyricsWindowSettings`, `AuthController`, `LibraryController` (liked songs, eager), `PlayerController`, `DownloadController` (plus `FloatingLyricsLink` on Android). Once they exist, `_MediaSessionHost` attaches `MediaSession` (SMTC on Windows, `audio_service` on Android) and `DesktopIntegration`; integration tests skip both.
+- `api.initCore` opens the SQLite store, the download stage and the audio cache. Init is composed there in the API layer, not in `client.rs`.
+- State uses `provider` `ChangeNotifier`s wired in `AppProviders`: `LocaleController`, `ThemeController`, `LyricSettings`, `DesktopSettings`, `LyricsWindowSettings`, `AuthController`, `LibraryController` (liked songs, eager), `PlayerController`, `DownloadController`. Once they exist, `_MediaSessionHost` attaches `MediaSession` (SMTC on Windows, `audio_service` on Android) and `DesktopIntegration`; integration tests skip both.
 
-### Playback: two implementations behind `PlayerController`
+### Playback
 
-`lib/player/player_controller.dart` is an abstract class with two `part` implementations:
+`lib/player/player_controller.dart` is an abstract class whose only implementation is the `part` `_LocalPlayerController` (`local_player_controller.dart`), which owns a media_kit `Player`. Android and Windows both run it in the UI engine; on Android that engine is the one `audio_service` creates and caches, so it keeps playing after the activity goes away (the media button can also start it headless, which runs the full `main()`).
 
-- `_LocalPlayerController` (`local_player_controller.dart`) owns a media_kit `Player`. Windows uses it directly.
-- `_RemotePlayerController` (`remote_player_controller.dart`) is used on Android when `KANADE_SEPARATE_ANDROID_PLAYBACK` is set (the default). Playback runs in a separate Flutter engine (`androidPlaybackMain` → `runAndroidPlayback()` in `android_playback_service.dart`), which itself runs a `_LocalPlayerController`. The UI talks to it over a Unix socket (`<dataDir>/playback.sock`) using newline-delimited JSON (`android_playback_connection.dart`, `playback_messages.dart`).
-- On Android the UI process calls `api.initUiCore` (no audio cache) and the playback process calls `api.initCore`. Only the playback process opens the audio cache.
-- Playback-facing changes usually touch both sides. Anything the UI needs from the player must go through the message protocol on Android.
 - Shared logic in the abstract `PlayerController`: the queue and position persist through `PlayerSessionStore` (prefs `last_session` / `last_session_queue`; the queue is rewritten only when it is replaced), and smart shuffle ordering comes from `smart_shuffle.dart` (play history scoring, singer spacing). Recommendations mixed into 我喜欢 come from `liked_recommend.dart`.
 - `_LocalPlayerController` delegates to helpers: `MpvAudioEffects` (`audio_effects.dart`) adds and removes float output and the equalizer as mpv `af` filters labelled `@kanade*` through `native.command`, and sets volume normalization through mpv's `replaygain-fallback` property (this libmpv has no ffmpeg `volume` filter); `VolumeFade` (`volume_fade.dart`) multiplies fade-in/out on top of the user's volume.
 
@@ -43,7 +39,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 - `rust/src/qq/download/` owns the queue, retries, concurrency and Wi-Fi-only rules. Download records live in the DB; `lib/download/download_controller.dart` keeps a copy that updates from `watchDownloads` events. It uses the same URL lookup with quality fallback and the same in-flight decryption as playback, then saves a tagged plain file (lyrics embedded or as a sibling `.lrc`).
 - Each file carries a `kanade:<id>:<quality>` comment tag. After a reinstall, `restore_downloads` uses it to match files in the download folder back to songs. Untagged files are imported as local songs (`download::is_local`).
-- On Android, downloads run in the playback process. `DownloadController` and the remote `PlayerController` share one `AndroidPlaybackConnection` (provided in `AppProviders`): the UI sends download commands over it and rereads the shared DB when a `download` update arrives or the playback process restarts. Rust calls Kotlin over JNI (`MediaStoreBridge.kt`) to write into MediaStore `Music/Kanade` (records keep `content://` URIs), to watch metered network, and to drive `DownloadService`'s foreground notification.
+- On Android, Rust calls Kotlin over JNI (`MediaStoreBridge.kt`) to write into MediaStore `Music/Kanade` (records keep `content://` URIs), to watch metered network, and to drive `DownloadService`'s foreground notification.
 
 ### UI
 
@@ -62,7 +58,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 - One `LyricsWindowSettings` (`lib/settings/lyrics_window_settings.dart`) drives both. `LyricsFeed` (`lib/player/lyrics_feed.dart`) pushes lyrics and position to the native window, which advances the position on its own; Dart only resyncs when play state changes or the position jumps.
 - Windows: `DesktopIntegration` owns the feed over `kanade/desktop`; the window is `windows/runner/desktop_lyrics.cpp` (layered topmost Direct2D/DirectWrite window). Dart's `LyricsAlign` order must match the native `Align` enum.
-- Android: `FloatingLyrics` runs in the playback process and talks to `FloatingLyrics.kt` over `kanade/lyrics`. In the UI process `FloatingLyricsLink` relays settings changes over the playback connection and rereads settings when the overlay changes them (lock, size, drag, close) or the playback process restarts.
+- Android: `FloatingLyrics` (attached in `_MediaSessionHost`) talks to `FloatingLyrics.kt` over `kanade/lyrics`; the native side reports overlay changes (lock, size, drag, close) back through `applyLyricsState`.
 
 ### Song recognition
 

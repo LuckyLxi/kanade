@@ -1,4 +1,3 @@
-import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -7,13 +6,6 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val separateAndroidPlayback = providers.gradleProperty("dart-defines").orNull
-    ?.split(',')
-    ?.map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
-    ?.lastOrNull { it.startsWith("KANADE_SEPARATE_ANDROID_PLAYBACK=") }
-    ?.substringAfter('=')
-    ?.toBooleanStrict()
-    ?: true
 val nacModel = providers.environmentVariable("KANADE_NAC_MODEL").orNull?.let { file(it) }
     ?: file("nac-local/7187332.mnn").takeIf { it.isFile }
 val dtsRuntime = providers.environmentVariable("KANADE_DTS_ANDROID_RUNTIME").orNull?.let { file(it) }
@@ -34,8 +26,6 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.lxi.kanade"
-        manifestPlaceholders["playbackProcess"] = if (separateAndroidPlayback) ":playback" else applicationId!!
-        manifestPlaceholders["separateAndroidPlayback"] = separateAndroidPlayback.toString()
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

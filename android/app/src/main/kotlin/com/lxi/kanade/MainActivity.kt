@@ -1,7 +1,5 @@
 package com.lxi.kanade
 
-import android.app.ActivityManager
-import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -12,7 +10,6 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import com.ryanheise.audioservice.AudioService
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -37,10 +34,6 @@ class MainActivity : AudioServiceActivity() {
         super.onNewIntent(intent)
         if (intent.action == DownloadService.ACTION_OPEN) downloads?.invokeMethod("open", null)
     }
-
-    override fun provideFlutterEngine(context: Context): FlutterEngine? =
-        if ((application as KanadeApplication).separateAndroidPlayback) null
-        else super.provideFlutterEngine(context)
 
     override fun onStart() {
         super.onStart()
@@ -204,25 +197,6 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kanade/playback").setMethodCallHandler { call, result ->
-            when (call.method) {
-                // 播放进程被系统单独杀掉时，绑定不会把它拉回来。
-                // ifStopped：首次启动只是慢的话进程已经在了，别把绑定的服务变成启动的，界面走后它会一直留着
-                "start" -> result.success(
-                    try {
-                        if (call.argument<Boolean>("ifStopped") == true && playbackRunning()) {
-                            false
-                        } else {
-                            startService(Intent(this, AudioService::class.java))
-                            true
-                        }
-                    } catch (_: Exception) {
-                        false
-                    },
-                )
-                else -> result.notImplemented()
-            }
-        }
         downloads = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "kanade/downloads").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -274,10 +248,6 @@ class MainActivity : AudioServiceActivity() {
             }
         }
     }
-
-    private fun playbackRunning(): Boolean =
-        getSystemService(ActivityManager::class.java).runningAppProcesses
-            ?.any { it.processName == "$packageName:playback" } == true
 
     companion object {
         private const val REQUEST_CAPTURE = 7301

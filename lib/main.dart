@@ -1,14 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
-import 'player/android_playback_service.dart';
 import 'ui/glass.dart';
-
-@pragma('vm:entry-point')
-Future<void> androidPlaybackMain() => runAndroidPlayback();
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,18 +16,7 @@ Future<void> main(List<String> args) async {
       onResume: () => cache.maximumSizeBytes = foregroundLimit,
     );
   }
-  final separateAndroidPlayback =
-      Platform.isAndroid &&
-      const bool.fromEnvironment(
-        'KANADE_SEPARATE_ANDROID_PLAYBACK',
-        defaultValue: true,
-      );
-  final androidPlaybackDirectory = separateAndroidPlayback
-      ? (await getApplicationSupportDirectory()).path
-      : null;
   await initApp(
-    dataDir: androidPlaybackDirectory,
-    separateAndroidPlayback: separateAndroidPlayback,
     // 开机自启动时 runner 带上这个参数
     hidden: args.contains('--autostart'),
   );
@@ -43,12 +27,7 @@ Future<void> main(List<String> args) async {
     // 升级 Flutter 后可以去掉这层，再反复开关播放页看还崩不崩。
     ExcludeSemantics(
       excluding: Platform.isWindows,
-      child: KanadeGlass.wrap(
-        child: AppProviders(
-          androidPlaybackDirectory: androidPlaybackDirectory,
-          child: const KanadeApp(),
-        ),
-      ),
+      child: KanadeGlass.wrap(child: AppProviders(child: const KanadeApp())),
     ),
   );
 }

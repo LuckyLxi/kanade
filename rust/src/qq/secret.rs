@@ -108,7 +108,7 @@ mod platform {
 
     static KEY: OnceLock<LessSafeKey> = OnceLock::new();
 
-    /// `SessionKey.install` 在每个进程的 `Application.onCreate` 里调用，早于 Flutter 引擎启动。
+    /// `SessionKey.install` 在 `Application.onCreate` 里调用，早于 Flutter 引擎启动。
     #[no_mangle]
     pub extern "system" fn Java_com_lxi_kanade_SessionKey_nativeSetKey(
         env: JNIEnv,

@@ -84,13 +84,6 @@ class LyricsWindowSettings extends ChangeNotifier {
 
   void _saveLyrics() => api.setPref(key: _lyricsKey, value: _lyricsJson());
 
-  /// 另一个进程改了设置后重读。没变就不通知，两个进程互相转告时不会来回转。
-  void reloadLyrics() {
-    final before = _lyricsJson();
-    _loadLyrics();
-    if (_lyricsJson() != before) notifyListeners();
-  }
-
   void setLyricsVisible(bool v) {
     lyricsVisible = v;
     _lyricsChanged();

@@ -13,7 +13,7 @@ import android.os.IBinder
 import android.util.Log
 
 /**
- * 下载期间的前台服务和进度通知，跑在播放进程里，由 Rust 经 [MediaStoreBridge.notifyDownloads] 控制。
+ * 下载期间的前台服务和进度通知，由 Rust 经 [MediaStoreBridge.notifyDownloads] 控制。
  * 点通知打开下载管理页。
  */
 class DownloadService : Service() {

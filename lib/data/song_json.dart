@@ -1,6 +1,6 @@
 import '../src/rust/api/types.dart';
 
-/// 会话存储和播放进程通信共用的歌曲 JSON 格式。
+/// 会话存储用的歌曲 JSON 格式。
 Map<String, Object?> songToJson(Song s) => {
   'id': s.id,
   'mid': s.mid,

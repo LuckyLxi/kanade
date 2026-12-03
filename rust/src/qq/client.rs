@@ -114,7 +114,7 @@ impl Session {
 
 type SessionEndHook = Box<dyn Fn(SessionEndReason) + Send + Sync>;
 
-/// 只有注册了监听的进程（界面进程）才会自动退出登录；Android 播放进程不注册。
+/// 注册了监听才会自动退出登录；测试里不注册。
 static SESSION_END: RwLock<Option<SessionEndHook>> = RwLock::new(None);
 static VERIFYING: AtomicBool = AtomicBool::new(false);
 
@@ -268,9 +268,6 @@ impl Core {
     }
 
     pub fn session(&self) -> Option<Session> {
-        if cfg!(target_os = "android") {
-            return load_session(&self.store);
-        }
         self.session.read().unwrap().clone()
     }
 

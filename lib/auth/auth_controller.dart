@@ -7,8 +7,8 @@ import '../src/rust/api/types.dart';
 
 /// 登录状态。登录态本身由 Rust 层持久化在 SQLite 里。
 class AuthController extends ChangeNotifier {
-  /// [watchSession] 为 true 时（界面进程）登录凭证被服务器拒绝会自动退出登录，
-  /// 启动时也复核一次。Android 播放进程传 false，由界面进程同步过来。
+  /// [watchSession] 为 true 时登录凭证被服务器拒绝会自动退出登录，启动时也复核一次。
+  /// 测试传 false，不去碰网络。
   AuthController({bool watchSession = true}) : user = api.currentUser() {
     if (!watchSession) return;
     _sessionEnds = api.watchSessionEnd().listen(_onSessionEnded);
@@ -23,11 +23,6 @@ class AuthController extends ChangeNotifier {
   StreamSubscription<SessionEndReason>? _sessionEnds;
 
   bool get loggedIn => user != null;
-
-  void reloadSession() {
-    user = api.currentUser();
-    notifyListeners();
-  }
 
   void onLoggedIn(UserInfo u) {
     user = u;

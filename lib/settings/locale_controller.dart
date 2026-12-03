@@ -13,7 +13,8 @@ class LocaleController extends ChangeNotifier {
 
   Locale? locale;
 
-  static Locale? _parse(String? v) => v == null || v == 'system' ? null : Locale(v);
+  static Locale? _parse(String? v) =>
+      v == null || v == 'system' ? null : Locale(v);
 
   /// 当前语言的文案，给拿不到 BuildContext 的地方用（系统媒体卡片）。
   /// 跟随系统时按系统语言找，不支持的语言用第一个。
@@ -32,11 +33,6 @@ class LocaleController extends ChangeNotifier {
   void setLocale(Locale? l) {
     locale = l;
     api.setPref(key: _key, value: l?.languageCode ?? 'system');
-    notifyListeners();
-  }
-
-  void reloadLocale() {
-    locale = _parse(api.getPref(key: _key));
     notifyListeners();
   }
 }

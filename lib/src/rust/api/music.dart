@@ -16,10 +16,6 @@ import 'types.dart';
 Future<void> initCore({required String dataDir}) =>
     RustLib.instance.api.crateApiMusicInitCore(dataDir: dataDir);
 
-/// Android 界面与播放进程共用数据库，音频缓存只由播放进程打开。
-Future<void> initUiCore({required String dataDir}) =>
-    RustLib.instance.api.crateApiMusicInitUiCore(dataDir: dataDir);
-
 /// 按分类搜索第 `page` 页（从 1 开始）。
 Future<SearchResult> search({
   required String keyword,
@@ -144,9 +140,6 @@ CachedAudio? getDownloadedAudio({required String mid}) =>
 
 List<DownloadItem> getDownloads() =>
     RustLib.instance.api.crateApiMusicGetDownloads();
-
-DownloadItem? getDownload({required String mid}) =>
-    RustLib.instance.api.crateApiMusicGetDownload(mid: mid);
 
 /// 加入下载队列，每首从 `quality` 开始逐档降级。
 Future<void> downloadSongs({
@@ -500,7 +493,7 @@ Future<UserInfo> loginWithCookie({required String cookie}) =>
 
 UserInfo? currentUser() => RustLib.instance.api.crateApiMusicCurrentUser();
 
-/// 登录凭证被服务器拒绝、已自动退出登录时推送原因。只在界面进程订阅。
+/// 登录凭证被服务器拒绝、已自动退出登录时推送原因。
 Stream<SessionEndReason> watchSessionEnd() =>
     RustLib.instance.api.crateApiMusicWatchSessionEnd();
 

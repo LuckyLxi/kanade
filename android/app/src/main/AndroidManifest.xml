@@ -23,7 +23,6 @@
         android:name=".KanadeApplication"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="false">
-        <meta-data android:name="kanade.separateAndroidPlayback" android:value="${separateAndroidPlayback}" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -57,7 +56,6 @@
         </activity>
         <service android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"
-            android:process="${playbackProcess}"
             android:exported="true" tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.media.browse.MediaBrowserService" />
@@ -65,7 +63,6 @@
         </service>
         <service android:name=".DownloadService"
             android:foregroundServiceType="dataSync"
-            android:process="${playbackProcess}"
             android:exported="false" />
         <service android:name=".RecognizeService"
             android:foregroundServiceType="microphone|mediaProjection"

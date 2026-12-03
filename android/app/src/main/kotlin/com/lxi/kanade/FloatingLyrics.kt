@@ -45,7 +45,7 @@ import kotlin.math.roundToInt
  * 悬浮歌词：离开 Kanade 后浮在其他应用上面，占满屏宽，只能上下拖。点一下弹出控制条，几秒没动就收起。
  * 锁定后点击会穿过歌词，在通知栏或设置页解锁。在 Kanade 里、锁屏和灭屏时不显示。
  *
- * 跑在播放所在的进程里，lib/player/floating_lyrics.dart 推设置、歌词和进度过来，
+ * lib/player/floating_lyrics.dart 推设置、歌词和进度过来，
  * 排版和 Windows 桌面歌词（windows/runner/desktop_lyrics.cpp）一样。
  */
 class FloatingLyrics private constructor(private val context: Context, private val channel: MethodChannel) {
@@ -83,7 +83,7 @@ class FloatingLyrics private constructor(private val context: Context, private v
             })
         }
 
-        /** 界面进程的 Activity 看得见、看不见时告诉播放进程。 */
+        /** Activity 看得见、看不见时告诉悬浮歌词。 */
         fun uiVisible(context: Context, visible: Boolean) {
             context.sendBroadcast(Intent(ACTION_UI).setPackage(context.packageName).putExtra("visible", visible))
         }
@@ -149,12 +149,6 @@ class FloatingLyrics private constructor(private val context: Context, private v
 
     private val hideBar = Runnable { setBar(false) }
 
-    /** 界面崩了收不到 onStop 的广播，靠这个把 [uiVisible] 改回来。 */
-    private val recheckUi = Runnable {
-        uiVisible = uiInForeground()
-        refresh()
-    }
-
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
             when (intent.action) {
@@ -199,13 +193,12 @@ class FloatingLyrics private constructor(private val context: Context, private v
 
     private fun dispose() {
         enabled = false
-        handler.removeCallbacks(recheckUi)
         refresh()
         context.unregisterReceiver(receiver)
         context.unregisterComponentCallbacks(configCallbacks)
     }
 
-    /** 播放进程起来时界面多半在前台，那时还收不到界面发的广播，先自己查一次。 */
+    /** 引擎起来时 Activity 可能已经在前台，那时收不到它发的广播，先自己查一次。 */
     private fun uiInForeground(): Boolean =
         context.getSystemService(ActivityManager::class.java).runningAppProcesses?.any {
             it.processName == context.packageName &&
@@ -224,11 +217,6 @@ class FloatingLyrics private constructor(private val context: Context, private v
                 view.invalidate()
                 bar.invalidate()
                 tick()
-            }
-            "uiDisconnected" -> {
-                // 界面进程刚死时系统可能还没把它从进程表里拿掉，稍等再查
-                handler.removeCallbacks(recheckUi)
-                handler.postDelayed(recheckUi, 1000)
             }
             else -> {
                 result.notImplemented()

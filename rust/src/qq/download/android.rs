@@ -9,7 +9,7 @@ use jni::{JNIEnv, JavaVM};
 
 static BRIDGE: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
 
-/// `MediaStoreBridge.install` 在每个进程的 `Application.onCreate` 里调用；
+/// `MediaStoreBridge.install` 在 `Application.onCreate` 里调用；
 /// 后台线程找不到 App 的类，所以这里先存一份类引用。
 #[no_mangle]
 pub extern "system" fn Java_com_lxi_kanade_MediaStoreBridge_nativeInit(

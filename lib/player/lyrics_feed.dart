@@ -12,19 +12,12 @@ import 'player_controller.dart';
 /// 把歌词和进度推给原生的歌词窗口：Windows 桌面歌词和 Android 悬浮歌词共用。
 /// 原生那边自己往前走进度，这里只在播放状态变了或进度跳了时对一下。
 class LyricsFeed {
-  LyricsFeed(
-    this._channel,
-    this._p,
-    this._lyricSettings,
-    this._locale, {
-    Lyric? Function()? lyric,
-  }) : _lyricOf = lyric;
+  LyricsFeed(this._channel, this._p, this._lyricSettings, this._locale);
 
   final MethodChannel _channel;
   final PlayerController _p;
   final LyricSettings _lyricSettings;
   final LocaleController _locale;
-  final Lyric? Function()? _lyricOf;
 
   /// 上次推过去的内容，没变就不再推。
   Song? _song;
@@ -37,7 +30,7 @@ class LyricsFeed {
 
   void push() {
     final s = _p.current;
-    final lyric = (_lyricOf ?? () => _p.lyric)();
+    final lyric = _p.lyric;
     final words = _lyricSettings.wordByWord;
     if (identical(s, _song) && identical(lyric, _lyric) && words == _words) {
       sync();

@@ -189,9 +189,6 @@ class _LocalPlayerController extends PlayerController {
   /// 上次的队列是启动时恢复出来的，还没取过音源：按播放键时才真正打开。
   bool _restored = false;
 
-  /// 播放进程重启后交回的进度，按播放键时从这里开始。
-  Duration? _restoredStart;
-
   /// 正在把新音源交给播放器并接着播放，期间忽略它报的暂停。
   bool _opening = false;
 
@@ -822,7 +819,6 @@ class _LocalPlayerController extends PlayerController {
     _attempt = null;
     _skipped = skipped;
     _restored = false;
-    _restoredStart = null;
     index = i;
     _saveSession();
     loading = true;
@@ -1103,12 +1099,7 @@ class _LocalPlayerController extends PlayerController {
   Future<void> play() async {
     if (_restored) {
       // 重启前已经数过这首
-      return _playAt(
-        index,
-        start: _restoredStart,
-        pinnedNext: _pinnedNext,
-        count: false,
-      );
+      return _playAt(index, pinnedNext: _pinnedNext, count: false);
     }
     // 定时停在一首的开头后又接着放，这一遍另记
     if (_playLog == null && current != null) {
@@ -1154,13 +1145,6 @@ class _LocalPlayerController extends PlayerController {
       return _playAt(index, start: d, pinnedNext: _pinnedNext, count: false);
     }
     return _player.seek(d);
-  }
-
-  @override
-  Future<void> restorePosition(Duration d) async {
-    if (!_restored) return;
-    _restoredStart = d;
-    position.value = d;
   }
 
   @override

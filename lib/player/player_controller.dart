@@ -11,23 +11,17 @@ import 'package:path_provider/path_provider.dart';
 
 import '../auth/auth_controller.dart';
 import '../data/data_ext.dart';
-import '../data/song_json.dart';
-import '../library/library_controller.dart';
-import '../settings/locale_controller.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
-import 'android_playback_connection.dart';
 import 'audio_effects.dart';
 import 'audio_source.dart';
 import 'liked_recommend.dart';
 import 'player_error.dart';
-import 'playback_messages.dart';
 import 'player_session_store.dart';
 import 'smart_shuffle.dart';
 import 'volume_fade.dart';
 
 part 'local_player_controller.dart';
-part 'remote_player_controller.dart';
 
 enum PlayMode { sequence, repeatOne, shuffle }
 
@@ -90,7 +84,7 @@ enum PlayNextResult { queued, started, current }
   return (q, index);
 }
 
-/// 两种播放实现共用的状态与展示元数据，不持有本地播放器。
+/// 播放状态与展示元数据，播放器本身在 [_LocalPlayerController] 里。
 abstract class PlayerController extends ChangeNotifier {
   /// [isLiked] 给智能随机加分用。
   factory PlayerController(
@@ -99,13 +93,6 @@ abstract class PlayerController extends ChangeNotifier {
     Player? player,
     bool Function(Song)? isLiked,
   }) = _LocalPlayerController;
-
-  factory PlayerController.android(
-    AuthController auth,
-    LibraryController library,
-    LocaleController locale,
-    AndroidPlaybackConnection connection,
-  ) = _RemotePlayerController;
 
   PlayerController._(this._auth, {this.loadDisplayMetadata = true}) {
     _auth.addListener(_onAuthChanged);
@@ -254,9 +241,6 @@ abstract class PlayerController extends ChangeNotifier {
   Future<void> pause();
   Future<void> toggle() => playing ? pause() : play();
   Future<void> seek(Duration d);
-
-  /// 播放进程重启后交回原来的进度：只记下位置，不开始播放。
-  Future<void> restorePosition(Duration d);
   void setMode(PlayMode m);
   void setSmartShuffle(bool v);
   void setRecommendInLiked(bool v);

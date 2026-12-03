@@ -633,7 +633,7 @@ Content-Type: application/x-www-form-urlencoded
 
 登录结果统一从响应里取 `musicid`、`musickey`（兼容 `qm_keyst`），另存续期用的 `refresh_key`、`refresh_token`、`access_token`、`openid`、`expired_at`。到期时间是 `musickeyCreateTime + keyExpiresIn`（`keyExpiresIn` 通常是 259200，即 3 天）；没有 `musickeyCreateTime` 就从现在算，没有 `keyExpiresIn` 记为 0（不知道）。
 
-会话加密后存在数据库 kv 表的 `session` 里（[secret.rs](../rust/src/qq/secret.rs)），旧版本的明文会话在启动时自动转成加密格式。Android 上每次都从数据库读会话，界面进程和播放进程看到的是同一份。
+会话加密后存在数据库 kv 表的 `session` 里（[secret.rs](../rust/src/qq/secret.rs)），旧版本的明文会话在启动时自动转成加密格式。
 
 ### QQ 扫码
 
@@ -694,7 +694,7 @@ QQ 和微信扫码在换 musickey 前会先清掉旧会话；App 授权只在换
 
 流程：
 
-1. 任何 Dart 入口拿到 `1000` 时，`api_error()` 调 `suspect_session()`，在后台复核。只有注册了 `watch_session_end` 的界面进程会复核，Android 播放进程不会。
+1. 任何 Dart 入口拿到 `1000` 时，`api_error()` 调 `suspect_session()`，在后台复核。没注册 `watch_session_end` 时（测试里）不复核。
 2. 复核用 PC 私有的 `GetPlayRecentlyInfo`（`requestCnt=1`、`type=2`）。快到期（不到 1 天）或不知道到期时间且能续期的，先续期再复核；没提前续期而复核被拒时也续一次再复核。
 3. 仍是 `1000` 且期间没换账号：清掉会话和接口缓存，推送原因：已过到期时间为 `Expired`，到期前被拒为 `Revoked`，不知道到期时间为 `Unknown`。
 
