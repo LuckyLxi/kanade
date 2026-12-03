@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:math' show max, min, pi, sin;
 import 'dart:ui' as ui;
 
@@ -816,7 +817,16 @@ class _Line extends StatelessWidget {
             wave: wave,
             centered: centered,
             // 每行的内容单独一层：滑动、缩放、模糊都只动图层，当前行逐帧点亮也只重画它自己
-            child: RepaintBoundary(child: child),
+            child: RepaintBoundary(
+              // Windows 上手动滚动时，内容窄的行（“男：”这种）会被引擎当成在屏幕外整行跳过不画。
+              // 垫一层几乎透明的整行底色，让每行的内容范围都和行一样宽
+              child: Platform.isWindows
+                  ? DecoratedBox(
+                      decoration: const BoxDecoration(color: Color(0x01000000)),
+                      child: child,
+                    )
+                  : child,
+            ),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
