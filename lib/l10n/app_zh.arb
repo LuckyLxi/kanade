@@ -30,6 +30,8 @@
   "discoverToplists": "排行榜",
   "radioGuessYouLike": "猜你喜欢",
   "radioRadar": "刷歌模式",
+  "radioGuessYouLikeHint": "按你的口味一直放",
+  "radioRadarHint": "一首接一首",
   "radioFailed": "电台没取到歌：{error}",
   "@radioFailed": {
     "placeholders": {

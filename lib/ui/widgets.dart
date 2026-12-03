@@ -24,16 +24,31 @@ String formatBytes(int bytes) {
 
 /// 轻度模糊的图片铺满，当头部背景用，还看得出轮廓。
 class BlurredCover extends StatelessWidget {
-  const BlurredCover(this.url, {super.key});
+  const BlurredCover(
+    this.url, {
+    super.key,
+    this.cacheWidth = 600,
+    this.tileMode,
+  });
 
   final String url;
+
+  /// 跟同一张图的清晰版用同一个解码尺寸，免得解码两份。
+  final int cacheWidth;
+
+  /// 叠在清晰版上面时传 [TileMode.clamp]，边缘不会变透明，不会露出底下的清晰图。
+  final TileMode? tileMode;
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
     child: ClipRect(
       child: ImageFiltered(
-        imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: Cover(url, radius: 0, cacheWidth: 600),
+        imageFilter: ImageFilter.blur(
+          sigmaX: 10,
+          sigmaY: 10,
+          tileMode: tileMode,
+        ),
+        child: Cover(url, radius: 0, cacheWidth: cacheWidth),
       ),
     ),
   );
@@ -1129,6 +1144,103 @@ class EntranceStagger {
     final limit = this.limit;
     return Duration(
       milliseconds: step * (limit == null ? n : math.min(n, limit - 1)),
+    );
+  }
+}
+
+/// 文字超宽时来回滚动，两端渐隐。
+class Marquee extends StatefulWidget {
+  const Marquee(this.text, {super.key});
+
+  final String text;
+
+  @override
+  State<Marquee> createState() => _MarqueeState();
+}
+
+class _MarqueeState extends State<Marquee> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this);
+  static const _gap = 48.0;
+
+  @override
+  void didUpdateWidget(Marquee oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) _c.reset();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style;
+    return LayoutBuilder(
+      builder: (context, c) {
+        final tp = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final w = tp.width, h = tp.height;
+        tp.dispose();
+        if (w <= c.maxWidth) {
+          if (_c.isAnimating) _c.stop();
+          return Text(widget.text, maxLines: 1, softWrap: false);
+        }
+        // 前 3 秒停住，然后匀速滚过一整段
+        final travel = w + _gap;
+        final scroll = Duration(milliseconds: (travel / 40 * 1000).round());
+        final total = scroll + const Duration(seconds: 3);
+        if (_c.duration != total || !_c.isAnimating) {
+          _c.duration = total;
+          _c.repeat();
+        }
+        final hold = 3000 / total.inMilliseconds;
+        // 每帧都在动，隔开免得连带重画外面的卡片
+        return RepaintBoundary(
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (r) => const LinearGradient(
+              colors: [Colors.black, Colors.black, Colors.transparent],
+              stops: [0, 0.88, 1],
+            ).createShader(r),
+            child: ClipRect(
+              child: SizedBox(
+                height: h,
+                child: AnimatedBuilder(
+                  animation: _c,
+                  builder: (_, child) {
+                    final t = _c.value < hold
+                        ? 0.0
+                        : (_c.value - hold) / (1 - hold);
+                    return Transform.translate(
+                      offset: Offset(-t * travel, 0),
+                      child: child,
+                    );
+                  },
+                  child: OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    maxWidth: double.infinity,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(widget.text, maxLines: 1),
+                        const SizedBox(width: _gap),
+                        // 循环用的第二份，读屏只读一遍
+                        ExcludeSemantics(child: Text(widget.text, maxLines: 1)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -237,6 +237,18 @@ abstract class AppLocalizations {
   /// **'刷歌模式'**
   String get radioRadar;
 
+  /// No description provided for @radioGuessYouLikeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'按你的口味一直放'**
+  String get radioGuessYouLikeHint;
+
+  /// No description provided for @radioRadarHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'一首接一首'**
+  String get radioRadarHint;
+
   /// No description provided for @radioFailed.
   ///
   /// In zh, this message translates to:

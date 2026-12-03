@@ -83,6 +83,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get radioRadar => '刷歌模式';
 
   @override
+  String get radioGuessYouLikeHint => '按你的口味一直放';
+
+  @override
+  String get radioRadarHint => '一首接一首';
+
+  @override
   String radioFailed(String error) {
     return '电台没取到歌：$error';
   }

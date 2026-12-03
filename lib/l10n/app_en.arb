@@ -23,6 +23,8 @@
   "discoverToplists": "Charts",
   "radioGuessYouLike": "Guess you like",
   "radioRadar": "Discovery mode",
+  "radioGuessYouLikeHint": "Endless picks for your taste",
+  "radioRadarHint": "One song after another",
   "radioFailed": "Couldn't start the radio: {error}",
   "feedColumnTitle": "Picked for {name}",
   "viewAllSongs": "{count, plural, =1{View 1 song} other{View all {count} songs}}",

@@ -744,7 +744,7 @@ class _TitleRow extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                   color: Colors.white,
                 ),
-                child: _Marquee(song.name),
+                child: Marquee(song.name),
               ),
               const SizedBox(height: 2),
               GestureDetector(
@@ -782,99 +782,6 @@ class _TitleRow extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// 文字超宽时来回滚动，两端渐隐。
-class _Marquee extends StatefulWidget {
-  const _Marquee(this.text);
-
-  final String text;
-
-  @override
-  State<_Marquee> createState() => _MarqueeState();
-}
-
-class _MarqueeState extends State<_Marquee>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this);
-  static const _gap = 48.0;
-
-  @override
-  void didUpdateWidget(_Marquee old) {
-    super.didUpdateWidget(old);
-    if (old.text != widget.text) _c.reset();
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final style = DefaultTextStyle.of(context).style;
-    return LayoutBuilder(
-      builder: (context, c) {
-        final tp = TextPainter(
-          text: TextSpan(text: widget.text, style: style),
-          maxLines: 1,
-          textDirection: Directionality.of(context),
-        )..layout();
-        final w = tp.width, h = tp.height;
-        tp.dispose();
-        if (w <= c.maxWidth) {
-          if (_c.isAnimating) _c.stop();
-          return Text(widget.text, maxLines: 1, softWrap: false);
-        }
-        // 前 3 秒停住，然后匀速滚过一整段
-        final travel = w + _gap;
-        final scroll = Duration(milliseconds: (travel / 40 * 1000).round());
-        final total = scroll + const Duration(seconds: 3);
-        if (_c.duration != total || !_c.isAnimating) {
-          _c.duration = total;
-          _c.repeat();
-        }
-        final hold = 3000 / total.inMilliseconds;
-        return ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (r) => const LinearGradient(
-            colors: [Colors.black, Colors.black, Colors.transparent],
-            stops: [0, 0.88, 1],
-          ).createShader(r),
-          child: ClipRect(
-            child: SizedBox(
-              height: h,
-              child: AnimatedBuilder(
-                animation: _c,
-                builder: (_, child) {
-                  final t = _c.value < hold
-                      ? 0.0
-                      : (_c.value - hold) / (1 - hold);
-                  return Transform.translate(
-                    offset: Offset(-t * travel, 0),
-                    child: child,
-                  );
-                },
-                child: OverflowBox(
-                  alignment: Alignment.centerLeft,
-                  maxWidth: double.infinity,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(widget.text, maxLines: 1),
-                      const SizedBox(width: _gap),
-                      Text(widget.text, maxLines: 1),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

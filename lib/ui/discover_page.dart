@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -177,6 +178,9 @@ class _RecommendBodyState extends State<_RecommendBody> {
   late var _feed = widget.data;
   late var _sections = widget.data.sections;
 
+  // 电台卡会随 radioAt 换到别的排，靠 key 带着状态过去，免得重新预取换掉正显示的那首
+  final _radioKey = GlobalKey();
+
   /// 整页刷新一次加一，专属乐流跟着从头加载。
   var _generation = 0;
 
@@ -242,13 +246,18 @@ class _RecommendBodyState extends State<_RecommendBody> {
     final l = AppLocalizations.of(context);
     // 电台卡排在第一排歌单（每日30首那排）的最前面；没有歌单时单独一排
     final radioAt = _sections.indexWhere((s) => s.playlists.isNotEmpty);
-    final radio = _RadioCards(_feed);
+    final radio = _RadioCards(_feed, key: _radioKey);
+    final hasRadio = _RadioCards.shows(
+      context.watch<AuthController>().loggedIn,
+      _feed,
+    );
     return SmoothScroll(
       builder: (context, scroll) {
         final list = CustomScrollView(
           controller: scroll,
           slivers: [
-            if (radioAt < 0) _PlaylistRow(const [], leading: radio),
+            if (radioAt < 0 && hasRadio)
+              _PlaylistRow(const [], leading: radio, featured: true),
             for (final (i, section) in _sections.indexed) ...[
               if (section.playlists.isNotEmpty) ...[
                 _Header(
@@ -260,6 +269,7 @@ class _RecommendBodyState extends State<_RecommendBody> {
                 _PlaylistRow(
                   section.playlists,
                   leading: i == radioAt ? radio : null,
+                  featured: i == radioAt,
                 ),
               ],
               if (section.songs.isNotEmpty)
@@ -314,48 +324,80 @@ class _RecommendBodyState extends State<_RecommendBody> {
 /// 歌单卡宽度，电台卡跟它对齐。
 const _cardWidth = 124.0;
 
+/// 推荐页第一排大卡的尺寸。宽窗口（跟外壳一样以 960 为界）矮一些，猜你喜欢改成横卡。
+typedef _FeaturedSize = ({
+  double height,
+  double card,
+  double guess,
+  double radius,
+  bool wide,
+});
+
+_FeaturedSize _featuredSize(BuildContext context) {
+  // 系统字号放大时卡跟着长高，不然底部的播放键会被挤出去
+  final grow = math.max(1.0, MediaQuery.textScalerOf(context).scale(16) / 16);
+  return MediaQuery.sizeOf(context).width >= 960
+      ? (height: 220 * grow, card: 200, guess: 460, radius: 20, wide: true)
+      : (height: 240 * grow, card: 172, guess: 220, radius: 24, wide: false);
+}
+
 /// 横向滚动的一排歌单卡片（含“每日30首”等入口），[leading] 排在最前面。
+/// [featured] 的那排（推荐页第一排）用名字压在封面上的大卡。
 class _PlaylistRow extends StatelessWidget {
-  const _PlaylistRow(this.playlists, {this.leading});
+  const _PlaylistRow(this.playlists, {this.leading, this.featured = false});
 
   final List<PlaylistBrief> playlists;
   final Widget? leading;
+  final bool featured;
 
   @override
-  Widget build(BuildContext context) => SliverToBoxAdapter(
-    child: SizedBox(
-      height: 186,
-      child: SmoothScroll(
-        builder: (context, scroll) => ListView.builder(
-          controller: scroll,
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          itemCount: playlists.length + (leading == null ? 0 : 1),
-          itemBuilder: (context, i) {
-            if (leading != null) {
-              if (i == 0) return leading!;
-              i--;
-            }
-            final p = playlists[i];
-            return Container(
-              width: _cardWidth,
-              // leading 自己带右边距
-              margin: EdgeInsets.only(left: i == 0 ? 0 : 12),
-              child: PlaylistCard(
-                title: p.title,
-                coverUrl: p.coverUrl,
-                badge: p.playCount > BigInt.zero
-                    ? '▶ ${formatCount(AppLocalizations.of(context), p.playCount.toInt())}'
-                    : null,
-                onTap: () =>
-                    openPage(context, SongListPage.playlist(p.id, p.title)),
-              ),
-            );
-          },
+  Widget build(BuildContext context) {
+    final size = featured ? _featuredSize(context) : null;
+    return SliverToBoxAdapter(
+      child: SizedBox(
+        height: size?.height ?? 186,
+        child: SmoothScroll(
+          builder: (context, scroll) => ListView.builder(
+            controller: scroll,
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: playlists.length + (leading == null ? 0 : 1),
+            itemBuilder: (context, i) {
+              if (leading != null) {
+                if (i == 0) return leading!;
+                i--;
+              }
+              final p = playlists[i];
+              final count = p.playCount > BigInt.zero
+                  ? '▶ ${formatCount(AppLocalizations.of(context), p.playCount.toInt())}'
+                  : null;
+              void open() =>
+                  openPage(context, SongListPage.playlist(p.id, p.title));
+              return Container(
+                width: size?.card ?? _cardWidth,
+                // leading 自己带右边距
+                margin: EdgeInsets.only(left: i == 0 ? 0 : 12),
+                child: size != null
+                    ? _FeaturedCard(
+                        size: size,
+                        title: p.title,
+                        subtitle: count,
+                        coverUrl: p.coverUrl,
+                        onTap: open,
+                      )
+                    : PlaylistCard(
+                        title: p.title,
+                        coverUrl: p.coverUrl,
+                        badge: count,
+                        onTap: open,
+                      ),
+              );
+            },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Header extends StatelessWidget {
@@ -544,15 +586,24 @@ class _ToplistGrid extends StatelessWidget {
 /// 猜你喜欢（需要登录）和刷歌模式（需要推荐页给出起始歌曲）两个电台入口，放在歌单那排最前面。
 /// 猜你喜欢先预取一批，长条卡上显示第一首的封面、歌名和歌手，点开就从这批放起；刷歌用入口卡给的封面。
 class _RadioCards extends StatefulWidget {
-  const _RadioCards(this.feed);
+  const _RadioCards(this.feed, {super.key});
 
   final RecommendFeed feed;
+
+  /// 两张卡至少有一张要显示。
+  static bool shows(bool loggedIn, RecommendFeed feed) =>
+      loggedIn || feed.radarSeed.isNotEmpty;
 
   @override
   State<_RadioCards> createState() => _RadioCardsState();
 }
 
-class _RadioCardsState extends State<_RadioCards> {
+class _RadioCardsState extends State<_RadioCards>
+    with AutomaticKeepAliveClientMixin {
+  // 横排滑远了会回收这张卡，回来时重建就会重新预取，换掉正显示的那首
+  @override
+  bool get wantKeepAlive => true;
+
   /// 预取的猜你喜欢下一批；没登录或已经用掉时为 null。
   Future<List<Song>>? _guess;
   List<Song> _guessShown = const [];
@@ -592,13 +643,14 @@ class _RadioCardsState extends State<_RadioCards> {
   void _startGuess() {
     final first = _guess;
     // 这批交给播放器了，封面换成下一批
-    _guessShown = const [];
+    setState(() => _guessShown = const []);
     _prefetchGuess();
     _start(const RadioSource.guess(), first: first);
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final l = AppLocalizations.of(context);
     final feed = widget.feed;
     final loggedIn = context.watch<AuthController>().loggedIn;
@@ -607,25 +659,24 @@ class _RadioCardsState extends State<_RadioCards> {
       _guess = null;
       _guessShown = const [];
     }
-    if (!loggedIn && feed.radarSeed.isEmpty) return const SizedBox.shrink();
+    if (!_RadioCards.shows(loggedIn, feed)) return const SizedBox.shrink();
     final next = _guessShown.firstOrNull;
+    final size = _featuredSize(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (loggedIn) ...[
-          _GuessCard(
-            title: l.radioGuessYouLike,
-            song: next,
-            onTap: _startGuess,
-          ),
+          _GuessCard(size: size, song: next, onTap: _startGuess),
           const SizedBox(width: 12),
         ],
         if (feed.radarSeed.isNotEmpty) ...[
           SizedBox(
-            width: _cardWidth,
-            child: PlaylistCard(
+            width: size.card,
+            child: _FeaturedCard(
+              size: size,
               title: l.radioRadar,
+              subtitle: l.radioRadarHint,
               coverUrl: feed.radarCover,
               // 每次点击从第 1 批开始，之后续取依次往后翻
               onTap: () => _start(
@@ -642,15 +693,264 @@ class _RadioCardsState extends State<_RadioCards> {
   }
 }
 
-/// 猜你喜欢：比歌单卡宽一倍的长条，左边封面、右边歌名和歌手，下面跟歌单卡一样写入口名。
+/// 第一排的大卡：封面铺满，顶上一截换成同一张封面的模糊版渐隐下去，标题写在上面；
+/// [bottom] 压在封面底部。
+class _FeaturedCard extends StatelessWidget {
+  const _FeaturedCard({
+    required this.size,
+    required this.title,
+    this.subtitle,
+    required this.coverUrl,
+    required this.onTap,
+    this.bottom,
+  });
+
+  final _FeaturedSize size;
+  final String title;
+  final String? subtitle;
+  final String coverUrl;
+  final VoidCallback onTap;
+  final Widget? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final cacheWidth = (size.height * MediaQuery.devicePixelRatioOf(context))
+        .round();
+    final bottom = this.bottom;
+    return _CardShell(
+      size: size,
+      onTap: onTap,
+      children: [
+        Cover(coverUrl, radius: 0, cacheWidth: cacheWidth),
+        ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (r) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.black, Colors.black, Colors.transparent],
+            stops: [0, 0.24, 0.46],
+          ).createShader(r),
+          child: BlurredCover(
+            coverUrl,
+            cacheWidth: cacheWidth,
+            tileMode: TileMode.clamp,
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black26,
+                Colors.transparent,
+                Colors.transparent,
+                if (bottom != null) Colors.black45 else Colors.transparent,
+              ],
+              stops: const [0, 0.45, 0.65, 1],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [_CardTitle(title, subtitle), const Spacer(), ?bottom],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CardShell extends StatelessWidget {
+  const _CardShell({
+    required this.size,
+    required this.onTap,
+    required this.children,
+  });
+
+  final _FeaturedSize size;
+  final VoidCallback onTap;
+  final List<Widget> children;
+
+  // InkWell 盖在文字上面而不是包着它，合并后读屏才会把标题当按钮名念
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(size.radius),
+      child: SizedBox(
+        height: size.height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ...children,
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(onTap: onTap),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _CardTitle extends StatelessWidget {
+  const _CardTitle(
+    this.title,
+    this.subtitle, {
+    this.fontSize = 24,
+    this.maxLines = 2,
+  });
+
+  final String title;
+  final String? subtitle;
+  final double fontSize;
+  final int maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = this.subtitle;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: maxLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w800,
+            height: 1.15,
+          ),
+        ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white70, fontSize: 14),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 只在露出于外层各个滚动区时让里面的动画走；滑出去就停，不再一直出帧。
+class _TickWhileVisible extends StatefulWidget {
+  const _TickWhileVisible({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_TickWhileVisible> createState() => _TickWhileVisibleState();
+}
+
+class _TickWhileVisibleState extends State<_TickWhileVisible> {
+  final _scrollables = <ScrollableState>[];
+  final _listening = <Listenable>[];
+  bool _visible = true;
+  bool _checkScheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 改窗口大小不会滚动，但卡片可能因此露出来或被挡住
+    MediaQuery.sizeOf(context);
+    _unlisten();
+    for (
+      var s = Scrollable.maybeOf(context);
+      s != null;
+      s = s.context.findAncestorStateOfType<ScrollableState>()
+    ) {
+      _scrollables.add(s);
+      // 外层换了 position 时这里收不到通知，controller 会跟到新的 position 上
+      final source = s.widget.controller ?? s.position;
+      _listening.add(source..addListener(_scheduleCheck));
+    }
+    _scheduleCheck();
+  }
+
+  @override
+  void dispose() {
+    _unlisten();
+    super.dispose();
+  }
+
+  void _unlisten() {
+    for (final l in _listening) {
+      l.removeListener(_scheduleCheck);
+    }
+    _listening.clear();
+    _scrollables.clear();
+  }
+
+  // 滚动位置先变、布局后到，等这一帧排完再量
+  void _scheduleCheck() {
+    if (_checkScheduled) return;
+    _checkScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      if (mounted) _check();
+    });
+  }
+
+  void _check() {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    // 保活但滑出去的子项变换是零矩阵，量出来是空矩形
+    final rect = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+    final visible =
+        !rect.isEmpty &&
+        _scrollables.every((s) {
+          final viewport = s.context.findRenderObject();
+          if (viewport is! RenderBox || !viewport.hasSize) return true;
+          final area = MatrixUtils.transformRect(
+            viewport.getTransformTo(null),
+            Offset.zero & viewport.size,
+          );
+          return area.overlaps(rect);
+        });
+    if (visible != _visible) setState(() => _visible = visible);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      TickerMode(enabled: _visible, child: widget.child);
+}
+
+class _PlayDot extends StatelessWidget {
+  const _PlayDot();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 46,
+    height: 46,
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      shape: BoxShape.circle,
+    ),
+    child: const Icon(Icons.play_arrow_rounded, color: Colors.black, size: 30),
+  );
+}
+
+/// 猜你喜欢：比后面的卡宽，底部滚动显示点开会先放的那首。宽窗口里改成横卡，
+/// 模糊封面铺底，右边放清楚的封面，左边写标题、歌名和歌手。
 class _GuessCard extends StatelessWidget {
   const _GuessCard({
-    required this.title,
+    required this.size,
     required this.song,
     required this.onTap,
   });
 
-  final String title;
+  final _FeaturedSize size;
 
   /// 点开会先放的那首；还没取到时为 null。
   final Song? song;
@@ -658,81 +958,107 @@ class _GuessCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final l = AppLocalizations.of(context);
     final s = song;
-    return SizedBox(
-      width: _cardWidth * 2 + 12,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              height: _cardWidth,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                children: [
-                  Cover(s?.coverUrl ?? '', size: _cardWidth, radius: 0),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          s?.name ?? '',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            height: 1.3,
-                          ),
-                        ),
-                        if (s != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            singerNames(s),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ],
+    final cover = s?.coverUrl ?? '';
+    const songStyle = TextStyle(
+      color: Colors.white,
+      fontSize: 16,
+      fontWeight: FontWeight.w700,
+    );
+    if (!size.wide) {
+      return SizedBox(
+        width: size.guess,
+        child: _FeaturedCard(
+          size: size,
+          title: l.radioGuessYouLike,
+          subtitle: l.radioGuessYouLikeHint,
+          coverUrl: cover,
+          onTap: onTap,
+          bottom: Row(
+            children: [
+              Expanded(
+                child: DefaultTextStyle(
+                  style: songStyle,
+                  child: _TickWhileVisible(
+                    child: Marquee(
+                      s == null ? '' : '${s.name} - ${singerNames(s)}',
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Icon(
-                      Icons.play_circle_fill,
-                      size: 32,
-                      color: scheme.primary,
-                    ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              const _PlayDot(),
+            ],
+          ),
+        ),
+      );
+    }
+    // 封面不随字号放大的卡高变大，否则左边文字的宽度会被挤掉
+    const art = 180.0;
+    final cacheWidth = (art * MediaQuery.devicePixelRatioOf(context)).round();
+    return SizedBox(
+      width: size.guess,
+      child: _CardShell(
+        size: size,
+        onTap: onTap,
+        children: [
+          BlurredCover(cover, cacheWidth: cacheWidth, tileMode: TileMode.clamp),
+          const ColoredBox(color: Colors.black26),
+          Positioned(
+            right: 20,
+            top: 20,
+            width: art,
+            height: art,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Colors.black45,
+                    blurRadius: 24,
+                    offset: Offset(0, 8),
                   ),
                 ],
               ),
+              child: Cover(cover, radius: 14, cacheWidth: cacheWidth),
             ),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                height: 1.35,
-              ),
+          ),
+          Positioned(
+            left: 24,
+            top: 22,
+            right: art + 44,
+            bottom: 20,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _CardTitle(
+                  l.radioGuessYouLike,
+                  l.radioGuessYouLikeHint,
+                  fontSize: 28,
+                  // 卡只有 220 高，标题折成两行底下的播放键就放不下了
+                  maxLines: 1,
+                ),
+                const Spacer(),
+                DefaultTextStyle(
+                  style: songStyle.copyWith(fontSize: 17),
+                  child: _TickWhileVisible(child: Marquee(s?.name ?? '')),
+                ),
+                if (s != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    singerNames(s),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white60, fontSize: 13),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                const _PlayDot(),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

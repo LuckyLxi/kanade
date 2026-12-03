@@ -83,6 +83,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get radioRadar => 'Discovery mode';
 
   @override
+  String get radioGuessYouLikeHint => 'Endless picks for your taste';
+
+  @override
+  String get radioRadarHint => 'One song after another';
+
+  @override
   String radioFailed(String error) {
     return 'Couldn\'t start the radio: $error';
   }
