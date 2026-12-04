@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -266,6 +267,8 @@ class _RecommendBodyState extends State<_RecommendBody> {
                       ? l.recommendedPlaylists
                       : section.title,
                   onRefresh: _onRefresh(section),
+                  // 页面最顶上那个标题紧贴切换条，不用再空一大截
+                  top: i == 0 ? 8 : 24,
                 ),
                 _PlaylistRow(
                   section.playlists,
@@ -338,7 +341,7 @@ _FeaturedSize _featuredSize(BuildContext context) {
   // 系统字号放大时卡跟着长高，不然底部的播放键会被挤出去
   final grow = math.max(1.0, MediaQuery.textScalerOf(context).scale(16) / 16);
   return MediaQuery.sizeOf(context).width >= 960
-      ? (height: 220 * grow, card: 200, guess: 460, radius: 20, wide: true)
+      ? (height: 200 * grow, card: 150, guess: 400, radius: 20, wide: true)
       : (height: 240 * grow, card: 172, guess: 220, radius: 24, wide: false);
 }
 
@@ -405,15 +408,21 @@ class _PlaylistRow extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header(this.text, {this.onMore, this.onRefresh});
+  const _Header(this.text, {this.onMore, this.onRefresh, this.top = 24});
 
   final String text;
   final VoidCallback? onMore;
   final Future<void> Function()? onRefresh;
+  final double top;
 
   @override
   Widget build(BuildContext context) => SliverToBoxAdapter(
-    child: SectionHeader(text, onMore: onMore, onRefresh: onRefresh),
+    child: SectionHeader(
+      text,
+      onMore: onMore,
+      onRefresh: onRefresh,
+      padding: EdgeInsets.fromLTRB(16, top, 8, 8),
+    ),
   );
 }
 
@@ -697,8 +706,7 @@ class _RadioCardsState extends State<_RadioCards>
   }
 }
 
-/// 第一排的大卡：封面铺满，顶上一截换成同一张封面的模糊版渐隐下去，标题写在上面；
-/// [bottom] 压在封面底部。
+/// 第一排的大卡，标题写在顶上，[bottom] 压在封面底部。
 class _FeaturedCard extends StatelessWidget {
   const _FeaturedCard({
     required this.size,
@@ -707,6 +715,7 @@ class _FeaturedCard extends StatelessWidget {
     required this.coverUrl,
     required this.onTap,
     this.bottom,
+    this.fullCover = true,
   });
 
   final _FeaturedSize size;
@@ -715,6 +724,9 @@ class _FeaturedCard extends StatelessWidget {
   final String coverUrl;
   final VoidCallback onTap;
   final Widget? bottom;
+
+  /// false 时封面铺满整张卡（手机上的猜你喜欢）。
+  final bool fullCover;
 
   @override
   Widget build(BuildContext context) {
@@ -725,21 +737,84 @@ class _FeaturedCard extends StatelessWidget {
       size: size,
       onTap: onTap,
       children: [
-        Cover(coverUrl, radius: 0, cacheWidth: cacheWidth),
-        ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (r) => const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.black, Colors.black, Colors.transparent],
-            stops: [0, 0.24, 0.46],
-          ).createShader(r),
-          child: BlurredCover(
-            coverUrl,
-            cacheWidth: cacheWidth,
-            tileMode: TileMode.clamp,
+        if (fullCover)
+          // 封面完整放在底部；上面空出的一截接一张上下翻转的重模糊封面，接缝处颜色连得上
+          LayoutBuilder(
+            builder: (context, c) => Stack(
+              children: [
+                // 翻转的和原封面上下拼起来一起模糊，清楚封面渐隐的那段底下也有颜色
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: c.maxWidth * 2,
+                  child: RepaintBoundary(
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: 30,
+                        sigmaY: 30,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: Transform.flip(
+                              flipY: true,
+                              child: Cover(
+                                coverUrl,
+                                radius: 0,
+                                cacheWidth: cacheWidth,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Cover(
+                              coverUrl,
+                              radius: 0,
+                              cacheWidth: cacheWidth,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: c.maxWidth,
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (r) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black],
+                      stops: [0, 0.25],
+                    ).createShader(r),
+                    child: Cover(coverUrl, radius: 0, cacheWidth: cacheWidth),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          Cover(coverUrl, radius: 0, cacheWidth: cacheWidth),
+          ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (r) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.black, Colors.black, Colors.transparent],
+              stops: [0, 0.24, 0.46],
+            ).createShader(r),
+            child: BlurredCover(
+              coverUrl,
+              cacheWidth: cacheWidth,
+              tileMode: TileMode.clamp,
+            ),
           ),
-        ),
+        ],
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -759,7 +834,11 @@ class _FeaturedCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 16, 14, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [_CardTitle(title, subtitle), const Spacer(), ?bottom],
+            children: [
+              _CardTitle(title, subtitle, fontSize: size.wide ? 20 : 24),
+              const Spacer(),
+              ?bottom,
+            ],
           ),
         ),
       ],
@@ -979,6 +1058,7 @@ class _GuessCard extends StatelessWidget {
           subtitle: l.radioGuessYouLikeHint,
           coverUrl: cover,
           onTap: onTap,
+          fullCover: false,
           bottom: Row(
             children: [
               Expanded(
@@ -999,7 +1079,7 @@ class _GuessCard extends StatelessWidget {
       );
     }
     // 封面不随字号放大的卡高变大，否则左边文字的宽度会被挤掉
-    const art = 180.0;
+    const art = 160.0;
     final cacheWidth = (art * MediaQuery.devicePixelRatioOf(context)).round();
     return SizedBox(
       width: size.guess,
@@ -1008,7 +1088,11 @@ class _GuessCard extends StatelessWidget {
         onTap: onTap,
         children: [
           BlurredCover(cover, cacheWidth: cacheWidth, tileMode: TileMode.clamp),
-          const ColoredBox(color: Colors.black26),
+          ColoredBox(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? Colors.black45
+                : Colors.white24,
+          ),
           Positioned(
             right: 20,
             top: 20,
@@ -1040,7 +1124,7 @@ class _GuessCard extends StatelessWidget {
                   l.radioGuessYouLike,
                   l.radioGuessYouLikeHint,
                   fontSize: 28,
-                  // 卡只有 220 高，标题折成两行底下的播放键就放不下了
+                  // 卡只有 200 高，标题折成两行底下的播放键就放不下了
                   maxLines: 1,
                 ),
                 const Spacer(),
