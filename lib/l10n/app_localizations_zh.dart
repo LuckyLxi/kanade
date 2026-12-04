@@ -906,6 +906,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deletePlaylist => '删除歌单';
 
   @override
+  String get favPlaylist => '收藏';
+
+  @override
+  String get unfavPlaylist => '取消收藏';
+
+  @override
+  String get playlistFaved => '已收藏歌单';
+
+  @override
+  String get playlistUnfaved => '已取消收藏歌单';
+
+  @override
   String get delete => '删除';
 
   @override

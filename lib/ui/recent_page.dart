@@ -7,6 +7,7 @@ import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'glass.dart';
 import 'keyed_route.dart';
+import 'playlist_actions.dart';
 import 'singer_page.dart';
 import 'sliding_segments.dart';
 import 'smooth_scroll.dart';
@@ -288,24 +289,28 @@ class _RecentPageState extends State<RecentPage> {
         _Kind.song => throw StateError('songs use _songsView'),
       };
 
-  Widget _playlistTile(AppLocalizations l, PlaylistBrief p) => ListTile(
-    leading: Cover(p.coverUrl, size: 52, radius: 12),
-    title: Text(
-      p.title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-    ),
-    subtitle: Text(
-      [
-        l.songCount(p.songCount),
-        if (p.creator.isNotEmpty) p.creator,
-      ].join(' · '),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    ),
-    onTap: () => openPage(context, SongListPage.playlist(p.id, p.title)),
-  );
+  Widget _playlistTile(AppLocalizations l, PlaylistBrief p) =>
+      PlaylistMenuRegion(
+        id: p.id,
+        child: ListTile(
+          leading: Cover(p.coverUrl, size: 52, radius: 12),
+          title: Text(
+            p.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            [
+              l.songCount(p.songCount),
+              if (p.creator.isNotEmpty) p.creator,
+            ].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onTap: () => openPage(context, SongListPage.playlist(p.id, p.title)),
+        ),
+      );
 
   Widget _bookTile(RecentBook b) {
     final episode = b.episode;

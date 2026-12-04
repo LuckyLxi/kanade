@@ -212,14 +212,17 @@ class _ResultView extends StatelessWidget {
           final p = list[i];
           return SizedBox(
             width: 124,
-            child: PlaylistCard(
-              title: p.title,
-              coverUrl: p.coverUrl,
-              badge: p.playCount > BigInt.zero
-                  ? '▶ ${formatCount(l, p.playCount.toInt())}'
-                  : null,
-              onTap: () =>
-                  openPage(context, SongListPage.playlist(p.id, p.title)),
+            child: PlaylistMenuRegion(
+              id: p.id,
+              child: PlaylistCard(
+                title: p.title,
+                coverUrl: p.coverUrl,
+                badge: p.playCount > BigInt.zero
+                    ? '▶ ${formatCount(l, p.playCount.toInt())}'
+                    : null,
+                onTap: () =>
+                    openPage(context, SongListPage.playlist(p.id, p.title)),
+              ),
             ),
           );
         },
@@ -325,25 +328,28 @@ class _ResultView extends StatelessWidget {
     BuildContext context,
     AppLocalizations l,
     PlaylistBrief p,
-  ) => ListTile(
-    leading: Cover(p.coverUrl, size: 52, radius: 12),
-    title: Text(
-      p.title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+  ) => PlaylistMenuRegion(
+    id: p.id,
+    child: ListTile(
+      leading: Cover(p.coverUrl, size: 52, radius: 12),
+      title: Text(
+        p.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        [
+          l.songCount(p.songCount),
+          if (p.creator.isNotEmpty) p.creator,
+          if (p.playCount > BigInt.zero)
+            '▶ ${formatCount(l, p.playCount.toInt())}',
+        ].join(' · '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: () => openPage(context, SongListPage.playlist(p.id, p.title)),
     ),
-    subtitle: Text(
-      [
-        l.songCount(p.songCount),
-        if (p.creator.isNotEmpty) p.creator,
-        if (p.playCount > BigInt.zero)
-          '▶ ${formatCount(l, p.playCount.toInt())}',
-      ].join(' · '),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    ),
-    onTap: () => openPage(context, SongListPage.playlist(p.id, p.title)),
   );
 
   Widget _footer(AppLocalizations l, _Results r) {

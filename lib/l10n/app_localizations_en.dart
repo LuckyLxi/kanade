@@ -956,6 +956,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deletePlaylist => 'Delete playlist';
 
   @override
+  String get favPlaylist => 'Save';
+
+  @override
+  String get unfavPlaylist => 'Unsave';
+
+  @override
+  String get playlistFaved => 'Playlist saved';
+
+  @override
+  String get playlistUnfaved => 'Playlist removed from saved';
+
+  @override
   String get delete => 'Delete';
 
   @override

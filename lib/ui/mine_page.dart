@@ -568,42 +568,47 @@ class _LoggedInState extends State<_LoggedIn> {
                   key: ValueKey(_collected),
                   items: lists,
                   keyOf: (p) => p.id,
-                  itemBuilder: (context, p) => ListTile(
-                    leading: Cover(p.coverUrl, size: 52, radius: 12),
-                    title: Text(
-                      p.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+                  itemBuilder: (context, p) => PlaylistMenuRegion(
+                    id: p.id,
+                    child: ListTile(
+                      leading: Cover(p.coverUrl, size: 52, radius: 12),
+                      title: Text(
+                        p.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    subtitle: Text(
-                      [
-                        if (p.songCount > 0) l.songCount(p.songCount),
-                        if (!_isCreated(p)) p.creator,
-                      ].join(' · '),
-                    ),
-                    trailing: canEditPlaylist(own[p.id])
-                        ? IconButton(
-                            tooltip: l.more,
-                            icon: Icon(
-                              Icons.more_vert,
+                      subtitle: Text(
+                        [
+                          if (p.songCount > 0) l.songCount(p.songCount),
+                          if (!_isCreated(p)) p.creator,
+                        ].join(' · '),
+                      ),
+                      trailing: canEditPlaylist(own[p.id])
+                          ? IconButton(
+                              tooltip: l.more,
+                              icon: Icon(
+                                Icons.more_vert,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              onPressed: () =>
+                                  showPlaylistActions(context, own[p.id]!),
+                            )
+                          : Icon(
+                              Icons.chevron_right,
                               color: scheme.onSurfaceVariant,
                             ),
-                            onPressed: () =>
-                                showPlaylistActions(context, own[p.id]!),
-                          )
-                        : Icon(
-                            Icons.chevron_right,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                    onTap: () =>
-                        openPage(context, SongListPage.playlist(p.id, p.title)),
-                    onLongPress: canEditPlaylist(own[p.id])
-                        ? () => showPlaylistActions(context, own[p.id]!)
-                        : null,
+                      onTap: () => openPage(
+                        context,
+                        SongListPage.playlist(p.id, p.title),
+                      ),
+                      onLongPress: canEditPlaylist(own[p.id])
+                          ? () => showPlaylistActions(context, own[p.id]!)
+                          : null,
+                    ),
                   ),
                 ),
                 // 和行的增删一起展开收起，布局不跳

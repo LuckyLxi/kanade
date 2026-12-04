@@ -104,14 +104,6 @@ class _SidebarState extends State<_Sidebar> {
     );
   }
 
-  /// 右键：自建歌单（“我喜欢”除外）可以改名、删除。
-  Future<void> _showActions(PlaylistBrief p) async {
-    final own = await context.read<LibraryController>().ownPlaylist(p.id);
-    if (mounted && canEditPlaylist(own)) {
-      await showPlaylistActions(context, own!);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -202,7 +194,8 @@ class _SidebarState extends State<_Sidebar> {
                           p,
                           selected: p.id == open,
                           onTap: () => s.onOpenPlaylist(p),
-                          onSecondaryTap: () => _showActions(p),
+                          onSecondaryTap: (position) =>
+                              showPlaylistMenu(context, position, p.id),
                         ),
                       ),
                   ],
@@ -293,7 +286,7 @@ class _SidebarPlaylist extends StatelessWidget {
   final PlaylistBrief p;
   final bool selected;
   final VoidCallback onTap;
-  final VoidCallback onSecondaryTap;
+  final ValueChanged<Offset> onSecondaryTap;
 
   @override
   Widget build(BuildContext context) {
@@ -311,7 +304,7 @@ class _SidebarPlaylist extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
-          onSecondaryTap: onSecondaryTap,
+          onSecondaryTapUp: (d) => onSecondaryTap(d.globalPosition),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Row(

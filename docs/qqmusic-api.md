@@ -427,7 +427,18 @@ GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=<mid>&form
 
 “我喜欢”不能改名或删除，代码里直接拒绝。删除要带当前名称，名称取自 `my_playlists`，可能来自 600 秒的缓存。
 
-所有歌单写入都要求业务 `data.retCode` 明确为数字 `0`，缺了也算失败；只发一次，不重发。成功后清掉该歌单详情和 `my_playlists` 的缓存（新建只清后者）。收藏或取消收藏别人的整个歌单还没实现。
+所有歌单写入都要求业务 `data.retCode` 明确为数字 `0`，缺了也算失败；只发一次，不重发。成功后清掉该歌单详情和 `my_playlists` 的缓存（新建只清后者）。
+
+### 收藏别人的歌单
+
+PC 私有，参数里的歌单编号都是 `tid`（数字）：
+
+| 操作 | 接口 | 参数 | 返回 |
+| --- | --- | --- | --- |
+| 是否已收藏 `is_playlist_faved` | `music.musicasset.PlaylistFavRead.IsPlaylistFan` | `v_tid=[<tid>]` | `m_fan.<tid>` 为布尔值，缺了算失败 |
+| 收藏 / 取消收藏 `set_playlist_faved` | `music.musicasset.PlaylistFavWrite.FavPlaylist` / `CancelFavPlaylist` | `uin=<当前账号 uin>`、`v_playlistId=[<tid>]` | `result=0` 且 `v_failedPlaylistId` 为空才算成功 |
+
+收藏列表来自 `user_playlists`（不缓存），所以写入后不用清缓存。
 
 ## 最近播放
 
@@ -800,6 +811,7 @@ HTTP 200 不代表成功。各通道的检查力度不同：
 | 电台、刷歌 | `get_guess_you_like()` / `get_radio_songs(id)` / `get_radar_songs(seed, page)` | `Vec<Song>` |
 | 歌单读取 | `get_playlist_detail(id)` / `get_user_playlists()` / `get_my_playlists()` / `get_liked_song_ids()` | `PlaylistDetail` / `Vec<PlaylistBrief>` / `Vec<MyPlaylist>` / `Vec<i64>` |
 | 歌单写入 | `set_song_liked(song_id, liked)` / `add_song_to_playlist(dir_id, song_id)` / `remove_song_from_playlist(dir_id, song_id)` / `create_playlist(name)` / `rename_playlist(dir_id, name)` / `delete_playlist(dir_id)` | 新建返回 `MyPlaylist`，其余为空 |
+| 收藏歌单 | `is_playlist_faved(id)` / `set_playlist_faved(id, faved)` | `bool` / 空 |
 | 最近播放 | `get_recent_plays()` / `get_recent_collections()` / `report_play(song_id)` | `Vec<Song>` / `RecentCollections` / 空 |
 | 歌手 | `get_singer_detail(mid)` / `get_singer_songs(mid, begin, num)` / `get_singer_albums(mid, begin, num)` / `get_singer_social(mid)` / `get_singer_video_tags(mid)` / `get_singer_videos(mid, name, tag, order, begin, num)` | `SingerDetail` / `Vec<Song>` / `Vec<AlbumBrief>` / `SingerSocial` / `Vec<VideoTag>` / `SingerVideoPage` |
 | 专辑 | `get_album_detail(mid)` | `AlbumDetail` |

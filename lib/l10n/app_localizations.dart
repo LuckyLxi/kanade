@@ -1743,6 +1743,30 @@ abstract class AppLocalizations {
   /// **'删除歌单'**
   String get deletePlaylist;
 
+  /// No description provided for @favPlaylist.
+  ///
+  /// In zh, this message translates to:
+  /// **'收藏'**
+  String get favPlaylist;
+
+  /// No description provided for @unfavPlaylist.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消收藏'**
+  String get unfavPlaylist;
+
+  /// No description provided for @playlistFaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已收藏歌单'**
+  String get playlistFaved;
+
+  /// No description provided for @playlistUnfaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消收藏歌单'**
+  String get playlistUnfaved;
+
   /// No description provided for @delete.
   ///
   /// In zh, this message translates to:

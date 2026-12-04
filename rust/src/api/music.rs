@@ -533,6 +533,18 @@ pub async fn delete_playlist(dir_id: i64) -> Result<(), ApiError> {
     library::delete_playlist(dir_id).await.map_err(api_error)
 }
 
+/// 是否收藏了这个歌单（需要登录），`id` 是歌单 tid。
+pub async fn is_playlist_faved(id: i64) -> Result<bool, ApiError> {
+    library::is_playlist_faved(id).await.map_err(api_error)
+}
+
+/// 收藏 / 取消收藏别人的歌单（需要登录）。
+pub async fn set_playlist_faved(id: i64, faved: bool) -> Result<(), ApiError> {
+    library::set_playlist_faved(id, faved)
+        .await
+        .map_err(api_error)
+}
+
 /// 云端最近播放的歌曲（需要登录），从新到旧。
 pub async fn get_recent_plays() -> Result<Vec<Song>, ApiError> {
     history::recent_plays().await.map_err(api_error)

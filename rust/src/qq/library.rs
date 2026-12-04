@@ -153,6 +153,36 @@ pub async fn delete_playlist(dir_id: i64) -> Result<()> {
     base_write(dir_id, "DelPlaylist", delete_param).await
 }
 
+/// 是否收藏了这个歌单（`tid`）。
+pub async fn is_playlist_faved(tid: i64) -> Result<bool> {
+    let c = core();
+    if c.session().is_none() { bail!(ApiError::NotLoggedIn); }
+    let data = c.desktop_private("music.musicasset.PlaylistFavRead", "IsPlaylistFan",
+        json!({"v_tid": [tid]})).await?;
+    data["m_fan"][tid.to_string()].as_bool()
+        .context(ApiError::bad_response("IsPlaylistFan returned no state"))
+}
+
+/// 收藏或取消收藏别人的歌单（`tid`）。
+pub async fn set_playlist_faved(tid: i64, faved: bool) -> Result<()> {
+    let c = core();
+    let Some(sess) = c.session() else { bail!(ApiError::NotLoggedIn) };
+    let method = if faved { "FavPlaylist" } else { "CancelFavPlaylist" };
+    let data = c.desktop_private("music.musicasset.PlaylistFavWrite", method,
+        json!({"uin": sess.uin, "v_playlistId": [tid]})).await?;
+    check_fav_result(&data, method)
+}
+
+fn check_fav_result(data: &Value, method: &str) -> Result<()> {
+    let api = format!("PlaylistFavWrite.{method}");
+    let code = data["result"].as_i64().context(ApiError::bad_response(format!("{api} returned no result")))?;
+    let failed = data["v_failedPlaylistId"].as_array().is_some_and(|v| !v.is_empty());
+    if code != 0 || failed {
+        bail!(ApiError::ServerError { api, code: code.to_string() });
+    }
+    Ok(())
+}
+
 fn rename_param(dir: &MyPlaylist, new_name: &str) -> Value {
     json!({"bFmtUtf8": true, "dirId": dir.dir_id, "dirNewName": new_name, "dirShow": 1, "mask": 1})
 }
@@ -194,6 +224,14 @@ mod tests {
         }
         let error = check_write_result(&json!({"retCode": 2000}), "PlaylistBaseWrite.DelPlaylist").unwrap_err();
         assert!(matches!(ApiError::from(error), ApiError::ServerError { api, code } if code == "2000" && api == "PlaylistBaseWrite.DelPlaylist"));
+    }
+
+    #[test]
+    fn fav_result_requires_zero_and_no_failed_ids() {
+        assert!(check_fav_result(&json!({"reason": "", "result": 0, "v_failedPlaylistId": []}), "FavPlaylist").is_ok());
+        for data in [json!({}), json!({"result": 1}), json!({"result": 0, "v_failedPlaylistId": [42]})] {
+            assert!(check_fav_result(&data, "FavPlaylist").is_err());
+        }
     }
 
     #[test]

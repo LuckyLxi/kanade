@@ -11,6 +11,7 @@ import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'album_page.dart';
 import 'comments_page.dart';
+import 'context_menu.dart';
 import 'download_actions.dart';
 import 'follow_button.dart';
 import 'lyric_options_sheet.dart';
@@ -246,6 +247,66 @@ Future<void> showSongActions(
       );
     },
   );
+}
+
+/// Windows 右键菜单：只放常用操作，其余的在“⋯”面板里。
+Future<void> showSongMenu(
+  BuildContext context,
+  Offset position,
+  List<Song> songs,
+  int index, {
+  VoidCallback? onRemove,
+  bool liked = false,
+}) {
+  final l = AppLocalizations.of(context);
+  final song = songs[index];
+  final local = isLocalSong(song);
+  final player = context.read<PlayerController>();
+  final isLiked = context.read<LibraryController>().isLiked(song);
+  final download = context.read<DownloadController>().item(song.mid);
+  return showContextMenu(context, position, [
+    ContextMenuItem(
+      icon: Icons.play_arrow_rounded,
+      label: l.play,
+      onTap: () => player.playList(songs, index, liked: liked),
+    ),
+    if (player.current?.mid != song.mid)
+      ContextMenuItem(
+        icon: Icons.queue_play_next_rounded,
+        label: l.playNext,
+        onTap: () => playNext(context, song),
+      ),
+    if (!local) ...[
+      ContextMenuItem(
+        icon: Icons.playlist_add_rounded,
+        label: l.addToPlaylist,
+        onTap: () => addToPlaylist(context, song),
+      ),
+      ContextMenuItem(
+        icon: isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        label: isLiked ? l.unlike : l.likeShort,
+        onTap: () => toggleLike(context, song),
+      ),
+      ContextMenuItem(
+        icon: download?.state == DownloadState.done
+            ? Icons.download_done_rounded
+            : Icons.download_rounded,
+        label: download == null
+            ? l.download
+            : downloadStateText(l, download.state),
+        onTap: () => download == null
+            ? downloadSong(context, song)
+            : showDownloadActions(context, song, download),
+      ),
+    ],
+    if (onRemove != null)
+      ContextMenuItem(
+        icon: Icons.playlist_remove_rounded,
+        label: l.removeFromPlaylist,
+        destructive: true,
+        onTap: onRemove,
+      ),
+  ]);
 }
 
 class _LikeButton extends StatelessWidget {

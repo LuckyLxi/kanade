@@ -8,6 +8,7 @@ import '../src/rust/api/types.dart';
 import 'keyed_route.dart';
 import 'follow_button.dart';
 import 'glass.dart';
+import 'playlist_actions.dart';
 import 'profile_layout.dart';
 import 'singer_page.dart' show AlbumTile;
 import 'smooth_scroll.dart';
@@ -269,16 +270,19 @@ class _PlaylistTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    return ListTile(
-      leading: Cover(p.coverUrl, size: 52, radius: 12),
-      title: Text(
-        p.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+    return PlaylistMenuRegion(
+      id: p.id,
+      child: ListTile(
+        leading: Cover(p.coverUrl, size: 52, radius: 12),
+        title: Text(
+          p.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+        subtitle: p.songCount > 0 ? Text(l.songCount(p.songCount)) : null,
+        onTap: () => openPage(context, SongListPage.playlist(p.id, p.title)),
       ),
-      subtitle: p.songCount > 0 ? Text(l.songCount(p.songCount)) : null,
-      onTap: () => openPage(context, SongListPage.playlist(p.id, p.title)),
     );
   }
 }

@@ -138,6 +138,15 @@ class LibraryController extends ChangeNotifier {
     _playlistsChanged();
   }
 
+  Future<bool> isPlaylistFaved(String id) =>
+      api.isPlaylistFaved(id: int.parse(id));
+
+  /// 收藏 / 取消收藏别人的歌单，侧栏和“我的”里的收藏列表随之重新加载。
+  Future<void> setPlaylistFaved(String id, bool faved) async {
+    await api.setPlaylistFaved(id: int.parse(id), faved: faved);
+    _playlistsChanged();
+  }
+
   /// 歌单 id（tid）属于自己时返回对应歌单，用来决定能不能删歌；没登录或不是自己的返回 null。
   Future<MyPlaylist?> ownPlaylist(String id) async {
     if (!_auth.loggedIn) return null;

@@ -1,10 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../auth/auth_controller.dart';
 import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
 import '../library/library_controller.dart';
+import '../player/player_controller.dart';
+import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
+import 'context_menu.dart';
+import 'download_actions.dart';
 import 'kanade_dialog.dart';
 import 'sheet.dart';
 import 'toast.dart';
@@ -64,6 +69,122 @@ Future<PlaylistEdit?> showPlaylistActions(
     'delete' => _delete(context, playlist),
     _ => null,
   };
+}
+
+/// Windows 上右键歌单弹出 [showPlaylistMenu]。
+class PlaylistMenuRegion extends StatelessWidget {
+  const PlaylistMenuRegion({super.key, required this.id, required this.child});
+
+  /// 歌单 tid。
+  final String id;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ContextMenuRegion(
+    show: (position) => showPlaylistMenu(context, position, id),
+    child: child,
+  );
+}
+
+/// 自己的歌单：播放、下载、重命名、删除（“我喜欢”只有前两项）；
+/// 别人的歌单：播放、下载、收藏 / 取消收藏。
+Future<void> showPlaylistMenu(
+  BuildContext context,
+  Offset position,
+  String id,
+) async {
+  final l = AppLocalizations.of(context);
+  final library = context.read<LibraryController>();
+  final loggedIn = context.read<AuthController>().loggedIn;
+  // 收藏状态和是不是自己的歌单一起查，菜单不用等它
+  final faved = loggedIn && int.tryParse(id) != null
+      ? library.isPlaylistFaved(id).then<bool?>((v) => v, onError: (_) => null)
+      : null;
+  final own = await library.ownPlaylist(id);
+  if (!context.mounted) return;
+
+  Future<void> withSongs(void Function(List<Song> songs) action) async {
+    try {
+      final songs = (await api.getPlaylistDetail(id: id)).songs;
+      if (context.mounted && songs.isNotEmpty) action(songs);
+    } catch (e) {
+      if (context.mounted) {
+        showToast(
+          context,
+          l.actionFailed(errorText(l, e)),
+          kind: ToastKind.error,
+        );
+      }
+    }
+  }
+
+  Future<void> setFaved(bool value) async {
+    try {
+      await library.setPlaylistFaved(id, value);
+      if (context.mounted) {
+        showToast(
+          context,
+          value ? l.playlistFaved : l.playlistUnfaved,
+          kind: ToastKind.success,
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        showToast(
+          context,
+          l.actionFailed(errorText(l, e)),
+          kind: ToastKind.error,
+        );
+      }
+    }
+  }
+
+  final player = context.read<PlayerController>();
+  await showContextMenu(context, position, [
+    ContextMenuItem(
+      icon: Icons.play_arrow_rounded,
+      label: l.play,
+      onTap: () => withSongs(
+        (songs) => player.playList(
+          songs,
+          0,
+          picked: false,
+          liked: own != null && isLikedPlaylist(own),
+        ),
+      ),
+    ),
+    ContextMenuItem(
+      icon: Icons.download_rounded,
+      label: l.download,
+      onTap: () => withSongs((songs) => downloadSongs(context, songs)),
+    ),
+    if (canEditPlaylist(own)) ...[
+      ContextMenuItem(
+        icon: Icons.edit_outlined,
+        label: l.renamePlaylist,
+        onTap: () => _rename(context, own!),
+      ),
+      ContextMenuItem(
+        icon: Icons.delete_outline_rounded,
+        label: l.deletePlaylist,
+        destructive: true,
+        onTap: () => _delete(context, own!),
+      ),
+    ] else if (own == null && faved != null)
+      FutureBuilder(
+        future: faved,
+        builder: (_, snap) {
+          final value = snap.data;
+          return ContextMenuItem(
+            icon: value == true
+                ? Icons.bookmark_rounded
+                : Icons.bookmark_border_rounded,
+            label: value == true ? l.unfavPlaylist : l.favPlaylist,
+            onTap: value == null ? null : () => setFaved(!value),
+          );
+        },
+      ),
+  ]);
 }
 
 Future<PlaylistEdit?> _rename(BuildContext context, MyPlaylist playlist) async {

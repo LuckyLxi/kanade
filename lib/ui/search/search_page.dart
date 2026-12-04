@@ -12,6 +12,7 @@ import '../album_page.dart';
 import '../kanade_dialog.dart';
 import '../keyed_route.dart';
 import '../mv_page.dart';
+import '../playlist_actions.dart';
 import '../recognize_sheet.dart';
 import '../video_tile.dart';
 import '../singer_page.dart';

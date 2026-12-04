@@ -11,6 +11,7 @@ import '../player/player_controller.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'keyed_route.dart';
+import 'playlist_actions.dart';
 import 'song_list_page.dart';
 import 'toast.dart';
 import 'widgets.dart';
@@ -221,27 +222,30 @@ class _Card extends StatelessWidget {
           ],
         ],
       ),
-      FeedCardKind.playlist => _CoverCard(
-        cover: card.playlist!.coverUrl,
-        onTap: () => openPage(
-          context,
-          SongListPage.playlist(card.playlist!.id, card.playlist!.title),
-        ),
-        children: [
-          Text(
-            card.playlist!.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: title,
+      FeedCardKind.playlist => PlaylistMenuRegion(
+        id: card.playlist!.id,
+        child: _CoverCard(
+          cover: card.playlist!.coverUrl,
+          onTap: () => openPage(
+            context,
+            SongListPage.playlist(card.playlist!.id, card.playlist!.title),
           ),
-          if (card.playlist!.playCount > BigInt.zero) ...[
-            const SizedBox(height: 2),
+          children: [
             Text(
-              '▶ ${formatCount(AppLocalizations.of(context), card.playlist!.playCount.toInt())}',
-              style: muted,
+              card.playlist!.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: title,
             ),
+            if (card.playlist!.playCount > BigInt.zero) ...[
+              const SizedBox(height: 2),
+              Text(
+                '▶ ${formatCount(AppLocalizations.of(context), card.playlist!.playCount.toInt())}',
+                style: muted,
+              ),
+            ],
           ],
-        ],
+        ),
       ),
       FeedCardKind.group => Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),

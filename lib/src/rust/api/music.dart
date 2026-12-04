@@ -464,6 +464,16 @@ Future<void> renamePlaylist({
 Future<void> deletePlaylist({required PlatformInt64 dirId}) =>
     RustLib.instance.api.crateApiMusicDeletePlaylist(dirId: dirId);
 
+/// 是否收藏了这个歌单（需要登录），`id` 是歌单 tid。
+Future<bool> isPlaylistFaved({required PlatformInt64 id}) =>
+    RustLib.instance.api.crateApiMusicIsPlaylistFaved(id: id);
+
+/// 收藏 / 取消收藏别人的歌单（需要登录）。
+Future<void> setPlaylistFaved({
+  required PlatformInt64 id,
+  required bool faved,
+}) => RustLib.instance.api.crateApiMusicSetPlaylistFaved(id: id, faved: faved);
+
 /// 云端最近播放的歌曲（需要登录），从新到旧。
 Future<List<Song>> getRecentPlays() =>
     RustLib.instance.api.crateApiMusicGetRecentPlays();

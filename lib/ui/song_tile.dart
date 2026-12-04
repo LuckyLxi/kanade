@@ -6,6 +6,7 @@ import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
 import '../player/player_controller.dart';
 import '../src/rust/api/types.dart';
+import 'context_menu.dart';
 import 'song_action_sheet.dart';
 import 'widgets.dart';
 
@@ -45,6 +46,26 @@ class SongTile extends StatelessWidget {
     final playing =
         isCurrent && context.select<PlayerController, bool>((p) => p.playing);
     final scheme = Theme.of(context).colorScheme;
+    return ContextMenuRegion(
+      show: (position) => showSongMenu(
+        context,
+        position,
+        songs,
+        index,
+        onRemove: onRemove,
+        liked: liked,
+      ),
+      child: _tile(context, song, isCurrent, playing, scheme),
+    );
+  }
+
+  Widget _tile(
+    BuildContext context,
+    Song song,
+    bool isCurrent,
+    bool playing,
+    ColorScheme scheme,
+  ) {
     return ListTile(
       leading: rank != null
           ? SizedBox(

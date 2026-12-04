@@ -10,6 +10,7 @@ import '../src/rust/api/types.dart';
 import 'album_page.dart';
 import 'mv_page.dart';
 import 'player_bar_page.dart';
+import 'playlist_actions.dart';
 import 'smooth_scroll.dart';
 import 'song_action_sheet.dart';
 import 'song_actions.dart';
@@ -278,15 +279,18 @@ class _ContentState extends State<_Content> {
             itemCount: playlists.length,
             itemBuilder: (_, i) {
               final p = playlists[i];
-              return PlaylistCard(
-                title: p.title,
-                coverUrl: p.coverUrl,
-                badge: p.playCount > BigInt.zero
-                    ? '▶ ${formatCount(l, p.playCount.toInt())}'
-                    : null,
-                onTap: () => pushFromPlayer(
-                  context,
-                  SongListPage.playlist(p.id, p.title),
+              return PlaylistMenuRegion(
+                id: p.id,
+                child: PlaylistCard(
+                  title: p.title,
+                  coverUrl: p.coverUrl,
+                  badge: p.playCount > BigInt.zero
+                      ? '▶ ${formatCount(l, p.playCount.toInt())}'
+                      : null,
+                  onTap: () => pushFromPlayer(
+                    context,
+                    SongListPage.playlist(p.id, p.title),
+                  ),
                 ),
               );
             },

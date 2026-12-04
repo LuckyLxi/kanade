@@ -14,6 +14,7 @@ import '../src/rust/api/types.dart';
 import 'feed_column.dart';
 import 'foryou_settings_page.dart';
 import 'keyed_route.dart';
+import 'playlist_actions.dart';
 import 'ring_refresh.dart';
 import 'sliding_segments.dart';
 import 'smooth_scroll.dart';
@@ -377,20 +378,23 @@ class _PlaylistRow extends StatelessWidget {
                 width: size?.card ?? _cardWidth,
                 // leading 自己带右边距
                 margin: EdgeInsets.only(left: i == 0 ? 0 : 12),
-                child: size != null
-                    ? _FeaturedCard(
-                        size: size,
-                        title: p.title,
-                        subtitle: count,
-                        coverUrl: p.coverUrl,
-                        onTap: open,
-                      )
-                    : PlaylistCard(
-                        title: p.title,
-                        coverUrl: p.coverUrl,
-                        badge: count,
-                        onTap: open,
-                      ),
+                child: PlaylistMenuRegion(
+                  id: p.id,
+                  child: size != null
+                      ? _FeaturedCard(
+                          size: size,
+                          title: p.title,
+                          subtitle: count,
+                          coverUrl: p.coverUrl,
+                          onTap: open,
+                        )
+                      : PlaylistCard(
+                          title: p.title,
+                          coverUrl: p.coverUrl,
+                          badge: count,
+                          onTap: open,
+                        ),
+                ),
               );
             },
           ),
