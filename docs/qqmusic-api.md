@@ -390,7 +390,7 @@ GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=<mid>&form
 
 | 功能 | 接口 | 参数 | 返回 |
 | --- | --- | --- | --- |
-| 歌单详情 `playlist_detail` | `music.srfDissInfo.aiDissInfo.uniform_get_Dissinfo`，通用 | `disstid=<歌单 ID 数字>`、`enc_host_uin=""`、`tag=1`、`userinfo=1`、`song_begin=0`、`song_num=1000`、`onlysonglist=0`、`orderlist=1` | `dirinfo`（`title/picurl/desc/creator.nick`）、`songlist[]` |
+| 歌单详情 `playlist_detail` | `music.srfDissInfo.aiDissInfo.uniform_get_Dissinfo`，通用 | `disstid=<歌单 ID 数字>`、`enc_host_uin=""`、`tag=1`、`userinfo=1`、`song_begin=0`、`song_num=1000`、`onlysonglist=0`、`orderlist=1` | `dirinfo`（`title/picurl/desc`，作者 `creator.nick/headurl/encrypt_uin`，`encrypt_uin` 打开用户主页）、`songlist[]` |
 | 自建歌单（含“我喜欢”） | GET `https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss` | `hostuin=<musicid>`、`sin=0`、`size=200`、`format=json` | `data.disslist[]`：`dirid/tid/diss_name/diss_cover/song_cnt/listen_num` |
 | 收藏的歌单 | GET `https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg` | `ct=20`、`cid=205360956`、`userid=<musicid>`、`reqtype=3`、`sin=0`、`ein=200`、`format=json` | `data.cdlist[]`：`dissid/dissname/logo/songnum/listennum/nickname` |
 

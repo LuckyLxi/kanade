@@ -4572,15 +4572,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlaylistDetail dco_decode_playlist_detail(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return PlaylistDetail(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       coverUrl: dco_decode_String(arr[2]),
       description: dco_decode_String(arr[3]),
       creator: dco_decode_String(arr[4]),
-      songs: dco_decode_list_song(arr[5]),
+      creatorAvatar: dco_decode_String(arr[5]),
+      creatorEuin: dco_decode_String(arr[6]),
+      songs: dco_decode_list_song(arr[7]),
     );
   }
 
@@ -6298,6 +6300,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_coverUrl = sse_decode_String(deserializer);
     var var_description = sse_decode_String(deserializer);
     var var_creator = sse_decode_String(deserializer);
+    var var_creatorAvatar = sse_decode_String(deserializer);
+    var var_creatorEuin = sse_decode_String(deserializer);
     var var_songs = sse_decode_list_song(deserializer);
     return PlaylistDetail(
       id: var_id,
@@ -6305,6 +6309,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       coverUrl: var_coverUrl,
       description: var_description,
       creator: var_creator,
+      creatorAvatar: var_creatorAvatar,
+      creatorEuin: var_creatorEuin,
       songs: var_songs,
     );
   }
@@ -7962,6 +7968,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.coverUrl, serializer);
     sse_encode_String(self.description, serializer);
     sse_encode_String(self.creator, serializer);
+    sse_encode_String(self.creatorAvatar, serializer);
+    sse_encode_String(self.creatorEuin, serializer);
     sse_encode_list_song(self.songs, serializer);
   }
 

@@ -5122,6 +5122,8 @@ impl SseDecode for crate::api::types::PlaylistDetail {
         let mut var_coverUrl = <String>::sse_decode(deserializer);
         let mut var_description = <String>::sse_decode(deserializer);
         let mut var_creator = <String>::sse_decode(deserializer);
+        let mut var_creatorAvatar = <String>::sse_decode(deserializer);
+        let mut var_creatorEuin = <String>::sse_decode(deserializer);
         let mut var_songs = <Vec<crate::api::types::Song>>::sse_decode(deserializer);
         return crate::api::types::PlaylistDetail {
             id: var_id,
@@ -5129,6 +5131,8 @@ impl SseDecode for crate::api::types::PlaylistDetail {
             cover_url: var_coverUrl,
             description: var_description,
             creator: var_creator,
+            creator_avatar: var_creatorAvatar,
+            creator_euin: var_creatorEuin,
             songs: var_songs,
         };
     }
@@ -6774,6 +6778,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::PlaylistDetail {
             self.cover_url.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
             self.creator.into_into_dart().into_dart(),
+            self.creator_avatar.into_into_dart().into_dart(),
+            self.creator_euin.into_into_dart().into_dart(),
             self.songs.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -8668,6 +8674,8 @@ impl SseEncode for crate::api::types::PlaylistDetail {
         <String>::sse_encode(self.cover_url, serializer);
         <String>::sse_encode(self.description, serializer);
         <String>::sse_encode(self.creator, serializer);
+        <String>::sse_encode(self.creator_avatar, serializer);
+        <String>::sse_encode(self.creator_euin, serializer);
         <Vec<crate::api::types::Song>>::sse_encode(self.songs, serializer);
     }
 }

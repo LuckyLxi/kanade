@@ -831,6 +831,10 @@ class PlaylistDetail {
   final String coverUrl;
   final String description;
   final String creator;
+  final String creatorAvatar;
+
+  /// 作者的加密账号，打开用户主页用；官方歌单、“每日30首”这类可能为空。
+  final String creatorEuin;
   final List<Song> songs;
 
   const PlaylistDetail({
@@ -839,6 +843,8 @@ class PlaylistDetail {
     required this.coverUrl,
     required this.description,
     required this.creator,
+    required this.creatorAvatar,
+    required this.creatorEuin,
     required this.songs,
   });
 
@@ -849,6 +855,8 @@ class PlaylistDetail {
       coverUrl.hashCode ^
       description.hashCode ^
       creator.hashCode ^
+      creatorAvatar.hashCode ^
+      creatorEuin.hashCode ^
       songs.hashCode;
 
   @override
@@ -861,6 +869,8 @@ class PlaylistDetail {
           coverUrl == other.coverUrl &&
           description == other.description &&
           creator == other.creator &&
+          creatorAvatar == other.creatorAvatar &&
+          creatorEuin == other.creatorEuin &&
           songs == other.songs;
 }
 

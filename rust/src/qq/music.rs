@@ -302,6 +302,8 @@ pub async fn playlist_detail(id: &str) -> Result<PlaylistDetail> {
         cover_url: s(&dir["picurl"]),
         description: s(&dir["desc"]),
         creator: first_s(&dir["creator"], &["nick"]),
+        creator_avatar: s(&dir["creator"]["headurl"]),
+        creator_euin: s(&dir["creator"]["encrypt_uin"]),
         songs: parse::songs(&data["songlist"]),
     })
 }

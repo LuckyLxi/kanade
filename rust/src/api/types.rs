@@ -210,6 +210,9 @@ pub struct PlaylistDetail {
     pub cover_url: String,
     pub description: String,
     pub creator: String,
+    pub creator_avatar: String,
+    /// 作者的加密账号，打开用户主页用；官方歌单、“每日30首”这类可能为空。
+    pub creator_euin: String,
     pub songs: Vec<Song>,
 }
 

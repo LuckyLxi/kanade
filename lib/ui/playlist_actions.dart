@@ -118,27 +118,6 @@ Future<void> showPlaylistMenu(
     }
   }
 
-  Future<void> setFaved(bool value) async {
-    try {
-      await library.setPlaylistFaved(id, value);
-      if (context.mounted) {
-        showToast(
-          context,
-          value ? l.playlistFaved : l.playlistUnfaved,
-          kind: ToastKind.success,
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        showToast(
-          context,
-          l.actionFailed(errorText(l, e)),
-          kind: ToastKind.error,
-        );
-      }
-    }
-  }
-
   final player = context.read<PlayerController>();
   await showContextMenu(context, position, [
     ContextMenuItem(
@@ -180,11 +159,42 @@ Future<void> showPlaylistMenu(
                 ? Icons.bookmark_rounded
                 : Icons.bookmark_border_rounded,
             label: value == true ? l.unfavPlaylist : l.favPlaylist,
-            onTap: value == null ? null : () => setFaved(!value),
+            onTap: value == null
+                ? null
+                : () => setPlaylistFaved(context, id, !value),
           );
         },
       ),
   ]);
+}
+
+/// 收藏 / 取消收藏别人的歌单并提示结果，成功返回 true。
+Future<bool> setPlaylistFaved(
+  BuildContext context,
+  String id,
+  bool value,
+) async {
+  final l = AppLocalizations.of(context);
+  try {
+    await context.read<LibraryController>().setPlaylistFaved(id, value);
+    if (context.mounted) {
+      showToast(
+        context,
+        value ? l.playlistFaved : l.playlistUnfaved,
+        kind: ToastKind.success,
+      );
+    }
+    return true;
+  } catch (e) {
+    if (context.mounted) {
+      showToast(
+        context,
+        l.actionFailed(errorText(l, e)),
+        kind: ToastKind.error,
+      );
+    }
+    return false;
+  }
 }
 
 Future<PlaylistEdit?> _rename(BuildContext context, MyPlaylist playlist) async {

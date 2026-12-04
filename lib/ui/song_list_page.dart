@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../auth/auth_controller.dart';
 import '../data/data_ext.dart';
 import '../l10n/app_localizations.dart';
 import '../library/library_controller.dart';
@@ -21,13 +22,18 @@ import 'smooth_scroll.dart';
 import 'song_actions.dart';
 import 'song_select_page.dart';
 import 'song_tile.dart';
+import 'user_page.dart';
 import 'widgets.dart';
 
 /// period 只有榜单有，用来显示“更新于 …”。owned 是自己的歌单时才有，可以删歌。
+/// favId 是别人的歌单时才有，可以收藏。
 typedef ListData = ({
   String title,
   String cover,
   String creator,
+  String creatorAvatar,
+  String creatorEuin,
+  String? favId,
   String period,
   String description,
   List<Song> songs,
@@ -84,6 +90,9 @@ class SongListPage extends StatelessWidget {
           title: d.title,
           cover: liked ? d.songs.first.coverUrl : d.coverUrl,
           creator: d.creator,
+          creatorAvatar: d.creatorAvatar,
+          creatorEuin: d.creatorEuin,
+          favId: owned == null ? id : null,
           period: '',
           description: d.description,
           songs: d.songs,
@@ -101,6 +110,9 @@ class SongListPage extends StatelessWidget {
         title: title,
         cover: songs.isEmpty ? '' : songs.first.coverUrl,
         creator: '',
+        creatorAvatar: '',
+        creatorEuin: '',
+        favId: null,
         period: '',
         description: '',
         songs: songs,
@@ -118,6 +130,9 @@ class SongListPage extends StatelessWidget {
         title: title,
         cover: song.coverUrl,
         creator: '',
+        creatorAvatar: '',
+        creatorEuin: '',
+        favId: null,
         period: '',
         description: '',
         songs: await api.getSimilarSongs(songId: song.id),
@@ -137,6 +152,9 @@ class SongListPage extends StatelessWidget {
               title: d.title,
               cover: d.coverUrl,
               creator: '',
+              creatorAvatar: '',
+              creatorEuin: '',
+              favId: null,
               period: d.period,
               description: d.description,
               songs: d.songs,
@@ -456,6 +474,7 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
                   opacity: ReverseAnimation(_searchCurve),
                   child: _Actions(
                     songs: _songs,
+                    d: d,
                     description: d.description
                         .replaceAll(RegExp(r'<[^>]+>'), '')
                         .trim(),
@@ -561,7 +580,8 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
     final hours = secs ~/ 3600;
     final minutes = secs % 3600 ~/ 60;
     return [
-      d.creator,
+      // 能打开主页的作者单独放在按钮上方那一行
+      if (d.creatorEuin.isEmpty) d.creator,
       l.songCount(_songs.length),
       if (secs > 0)
         hours > 0
@@ -753,6 +773,7 @@ class _Hero extends SliverPersistentHeaderDelegate {
 class _Actions extends StatefulWidget {
   const _Actions({
     required this.songs,
+    required this.d,
     required this.description,
     this.onSearch,
     this.onEdit,
@@ -761,6 +782,7 @@ class _Actions extends StatefulWidget {
   });
 
   final List<Song> songs;
+  final ListData d;
   final String description;
   final VoidCallback? onSearch;
 
@@ -779,6 +801,30 @@ class _Actions extends StatefulWidget {
 class _ActionsState extends State<_Actions> {
   bool _expanded = false;
 
+  /// 是否已收藏；没登录、查询失败或还没查到时为 null，不显示收藏钮。
+  bool? _faved;
+
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.d.favId;
+    if (id != null &&
+        int.tryParse(id) != null &&
+        context.read<AuthController>().loggedIn) {
+      context.read<LibraryController>().isPlaylistFaved(id).then((v) {
+        if (mounted) setState(() => _faved = v);
+      }, onError: (_) {});
+    }
+  }
+
+  Future<void> _toggleFav() async {
+    final value = !_faved!;
+    setState(() => _faved = value);
+    if (!await setPlaylistFaved(context, widget.d.favId!, value) && mounted) {
+      setState(() => _faved = !value);
+    }
+  }
+
   void _shuffle() {
     final songs = widget.songs;
     final p = context.read<PlayerController>();
@@ -791,11 +837,44 @@ class _ActionsState extends State<_Actions> {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final songs = widget.songs;
+    final d = widget.d;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 16, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (d.creatorEuin.isNotEmpty)
+            InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () =>
+                  openPage(context, UserPage.route(d.creatorEuin, d.creator)),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Cover(d.creatorAvatar, size: 24, radius: 12),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        d.creator,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (widget.description.isNotEmpty)
             GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -833,6 +912,16 @@ class _ActionsState extends State<_Actions> {
                   tooltip: l.more,
                   onPressed: widget.onEdit,
                   icon: const Icon(Icons.more_horiz_rounded),
+                ),
+              if (_faved case final faved?)
+                IconButton(
+                  tooltip: faved ? l.unfavPlaylist : l.favPlaylist,
+                  onPressed: _toggleFav,
+                  icon: Icon(
+                    faved
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_border_rounded,
+                  ),
                 ),
               IconButton(
                 tooltip: l.multiSelect,
