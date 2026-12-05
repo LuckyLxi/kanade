@@ -36,6 +36,11 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 - Online audio never reaches media_kit directly. `rust/src/qq/audio_cache.rs` runs a local relay that streams to the player while it writes the whole file to the cache, and evicts least-recently-played songs above the size limit (`pref:audio_cache_limit_mb`, default 1024 MB). Encrypted formats are decrypted in that relay (`qmc.rs` for QMCv2 ekeys, `encrypted_audio.rs` for format detection and header checks), so the player and the cache only ever see plain audio.
 - `rust/src/qq/quality.rs` builds the list of quality tiers for the current account. Special formats (DTS, 360 Reality Audio, NAC) depend on optional platform decoders (`dts.rs`, `ra360.rs`, `nac.rs`), which exist only on Windows x86_64 and Android aarch64; on other targets `available()` returns false. Their C++ sources live in `native/` and are built by `windows/CMakeLists.txt` and `android/app/build.gradle.kts` (via `native/android/CMakeLists.txt`), not by cargo.
 
+### Lyrics
+
+- `api.getLyric` returns a parsed `Lyric` (lines with per-word timing), so Dart never parses lyric text. Downloaded local songs read the embedded or sibling lyrics (`download::local_lyric`); online ones come from `music::lyric`, which decrypts the `crypt:1` QRC payload with QQ's modified 3DES (`qrc.rs`; standard DES won't work), and `lyric.rs` parses LRC/QRC and aligns translation and romanization lines to the original by time.
+- `PlayerController` holds the current `lyric` and `lyricIndexAt`; the in-app view (`player_lyrics.dart`) and the lyrics windows (`LyricsFeed`) both read from it.
+
 ### Downloads
 
 - `rust/src/qq/download/` owns the queue, retries, concurrency and Wi-Fi-only rules. Download records live in the DB; `lib/download/download_controller.dart` keeps a copy that updates from `watchDownloads` events. It uses the same URL lookup with quality fallback and the same in-flight decryption as playback, then saves a tagged plain file (lyrics embedded or as a sibling `.lrc`).
