@@ -53,7 +53,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 ### Windows desktop integration
 
 - Tray, close-to-tray, global hotkeys and start-at-login live in `lib/desktop/` (`DesktopIntegration`, `DesktopSettings`) and talk to `windows/runner/desktop_integration.cpp` over the `kanade/desktop` MethodChannel. The native side forwards close clicks, tray menu and hotkeys; Dart pushes tray tooltip and menu text.
-- Other runner pieces: `taskbar_thumbnail.cpp` (taskbar hover preview with cover and prev/play/next, `kanade/taskbar`, Dart side `lib/player/taskbar_thumbnail.dart`) and `software_rendering.cpp` (`kanade/rendering`; a registry flag read at startup in `main.cpp` that hooks the engine's `GetProcAddress` so ANGLE gets a WARP device; the same file turns on D3D11 multithread protection for ANGLE's device as a local Flutter 3.50 crash workaround, to drop once the engine ships it in 3.50.2).
+- Other runner pieces: `taskbar_thumbnail.cpp` (taskbar hover preview with cover and prev/play/next, `kanade/taskbar`, Dart side `lib/player/taskbar_thumbnail.dart`) and `software_rendering.cpp` (`kanade/rendering`; a registry flag read at startup in `main.cpp` that hooks the engine's `GetProcAddress` so ANGLE gets a WARP device).
 
 ### Lyrics window (Windows desktop lyrics / Android floating lyrics)
 
@@ -87,4 +87,4 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 - `captures/` holds local `.har` / `.saz` / `.etl` / `.pcapng` captures (gitignored). Use them as reference for request shapes; they contain credentials, so never commit or quote them.
 - Frame/perf/screenshot integration tests run with `flutter drive --driver=test_driver/integration_test.dart --target=integration_test/<name>_test.dart` (add `--profile` for perf). Each test's header comment has its exact command and device. Driving on the Android phone replaces the installed release build and wipes its data, so ask first.
 - `rust/tests/live.rs` holds opt-in live smoke tests. They read the login state from the HAR at `QQMUSIC_TEST_HAR` into an in-memory DB.
-- Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed (Flutter 3.50.0, Windows zip + Inno Setup installer, Android arm64 APK).
+- Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed (Flutter 3.50.2, Windows zip + Inno Setup installer, Android arm64 APK).
