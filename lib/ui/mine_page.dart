@@ -51,28 +51,30 @@ String _largeAvatar(String url) =>
     : url;
 
 class _SettingsButton extends StatelessWidget {
-  const _SettingsButton({this.size = 40});
+  const _SettingsButton({this.size = 40, this.onSurface = true});
 
   final double size;
+
+  /// 压在头像背景上时不能用 [TransitionGlass]，它拍图时垫的是页面底色
+  final bool onSurface;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final button = GlassIconButton(
+      size: size,
+      useOwnLayer: true,
+      settings: KanadeGlass.navigationSettings(context),
+      quality: KanadeGlass.navigationQuality,
+      semanticLabel: l.settings,
+      icon: Icon(Icons.settings_outlined, color: scheme.onSurface),
+      onPressed: () => Navigator.of(context).push(SettingsPage.route()),
+    );
     return Tooltip(
       message: l.settings,
       excludeFromSemantics: true,
-      child: TransitionGlass(
-        child: GlassIconButton(
-          size: size,
-          useOwnLayer: true,
-          settings: KanadeGlass.navigationSettings(context),
-          quality: KanadeGlass.navigationQuality,
-          semanticLabel: l.settings,
-          icon: Icon(Icons.settings_outlined, color: scheme.onSurface),
-          onPressed: () => Navigator.of(context).push(SettingsPage.route()),
-        ),
-      ),
+      child: onSurface ? TransitionGlass(child: button) : button,
     );
   }
 }
@@ -89,21 +91,26 @@ class _Banner extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final top = MediaQuery.paddingOf(context).top;
+    // 下拉回弹拉伸时图层边缘取整会差一像素，头像底边露成一条线：
+    // 渐变提前变成实色，头像收在实色里面
     final background = [
       if (avatarUrl.isNotEmpty)
-        RepaintBoundary(
-          child: ClipRect(
-            child: ImageFiltered(
-              imageFilter: ImageFilter.blur(
-                sigmaX: 8,
-                sigmaY: 8,
-                tileMode: TileMode.clamp,
-              ),
-              child: Cover(
-                _largeAvatar(avatarUrl),
-                radius: 0,
-                placeholderUrl: avatarUrl,
-                cacheWidth: 640,
+        Positioned.fill(
+          bottom: 8,
+          child: RepaintBoundary(
+            child: ClipRect(
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(
+                  sigmaX: 8,
+                  sigmaY: 8,
+                  tileMode: TileMode.clamp,
+                ),
+                child: Cover(
+                  _largeAvatar(avatarUrl),
+                  radius: 0,
+                  placeholderUrl: avatarUrl,
+                  cacheWidth: 640,
+                ),
               ),
             ),
           ),
@@ -114,6 +121,7 @@ class _Banner extends StatelessWidget {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [scheme.surface.withValues(alpha: 0.15), scheme.surface],
+            stops: const [0, 0.88],
           ),
         ),
       ),
@@ -122,16 +130,32 @@ class _Banner extends StatelessWidget {
       height: top + 170,
       child: Stack(
         fit: StackFit.expand,
-        // 设置钮按下时会鼓出去
-        clipBehavior: Clip.none,
         children: [
           ...background,
           Positioned(left: 16, right: 16, bottom: 8, child: child),
-          Positioned(top: top + 8, right: 8, child: const _SettingsButton()),
         ],
       ),
     );
   }
+}
+
+/// 手机上设置钮钉在屏幕右上角，不跟着页面滚走。
+class _PinnedSettings extends StatelessWidget {
+  const _PinnedSettings({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      child,
+      Positioned(
+        top: MediaQuery.paddingOf(context).top + 8,
+        right: 8,
+        child: const _SettingsButton(onSurface: false),
+      ),
+    ],
+  );
 }
 
 /// 头部的头像、名字和一行小字。
@@ -193,72 +217,74 @@ class _LoggedOut extends StatelessWidget {
       builder: (_) => QrLoginDialog(kind: kind),
     );
     // 头部和已登录时一样高，登录后页面不跳
-    return ListView(
-      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
-      children: [
-        _Banner(
-          avatarUrl: '',
-          child: _Identity(
-            avatar: Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: scheme.outline, width: 2),
-              ),
-              child: CircleAvatar(
-                radius: 30,
-                backgroundColor: scheme.surfaceContainerHigh,
-                child: Icon(
-                  Icons.person_outline,
-                  color: scheme.onSurfaceVariant,
+    return _PinnedSettings(
+      child: ListView(
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+        children: [
+          _Banner(
+            avatarUrl: '',
+            child: _Identity(
+              avatar: Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: scheme.outline, width: 2),
+                ),
+                child: CircleAvatar(
+                  radius: 30,
+                  backgroundColor: scheme.surfaceContainerHigh,
+                  child: Icon(
+                    Icons.person_outline,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
+              title: l.notLoggedIn,
+              subtitle: l.loginPrompt,
             ),
-            title: l.notLoggedIn,
-            subtitle: l.loginPrompt,
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-          child: Text(
-            l.loginMethods,
-            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-          ),
-        ),
-        _LoginMethod(
-          icon: Icons.qr_code,
-          title: l.loginQq,
-          hint: l.loginQqHint,
-          primary: true,
-          onTap: () => qr(LoginKind.qq),
-        ),
-        _LoginMethod(
-          icon: Icons.qr_code_2,
-          title: l.loginWechat,
-          hint: l.loginWechatHint,
-          onTap: () => qr(LoginKind.wechat),
-        ),
-        _LoginMethod(
-          icon: Icons.music_note,
-          title: l.loginQqMusic,
-          hint: l.loginQqMusicHint,
-          onTap: () => qr(LoginKind.qqMusic),
-        ),
-        const SizedBox(height: 8),
-        Center(
-          child: TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: scheme.onSurfaceVariant,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+            child: Text(
+              l.loginMethods,
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
-            onPressed: () => showKanadeDialog<void>(
-              context,
-              builder: (_) => const CookieLoginDialog(),
-            ),
-            child: Text(l.loginCookie),
           ),
-        ),
-        const SizedBox(height: 16),
-      ],
+          _LoginMethod(
+            icon: Icons.qr_code,
+            title: l.loginQq,
+            hint: l.loginQqHint,
+            primary: true,
+            onTap: () => qr(LoginKind.qq),
+          ),
+          _LoginMethod(
+            icon: Icons.qr_code_2,
+            title: l.loginWechat,
+            hint: l.loginWechatHint,
+            onTap: () => qr(LoginKind.wechat),
+          ),
+          _LoginMethod(
+            icon: Icons.music_note,
+            title: l.loginQqMusic,
+            hint: l.loginQqMusicHint,
+            onTap: () => qr(LoginKind.qqMusic),
+          ),
+          const SizedBox(height: 8),
+          Center(
+            child: TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: scheme.onSurfaceVariant,
+              ),
+              onPressed: () => showKanadeDialog<void>(
+                context,
+                builder: (_) => const CookieLoginDialog(),
+              ),
+              child: Text(l.loginCookie),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
     );
   }
 }
@@ -780,58 +806,60 @@ class _LoggedInState extends State<_LoggedIn> {
         ),
       );
     }
-    return CustomScrollView(
-      controller: _scroll,
-      slivers: [
-        SliverToBoxAdapter(
-          child: _Banner(
-            avatarUrl: user.avatarUrl,
-            child: FutureBuilder(
-              future: _playlists,
-              builder: (context, snap) => _Identity(
-                avatar: avatar,
-                title: user.nickname,
-                subtitle: stats(snap),
+    return _PinnedSettings(
+      child: CustomScrollView(
+        controller: _scroll,
+        slivers: [
+          SliverToBoxAdapter(
+            child: _Banner(
+              avatarUrl: user.avatarUrl,
+              child: FutureBuilder(
+                future: _playlists,
+                builder: (context, snap) => _Identity(
+                  avatar: avatar,
+                  title: user.nickname,
+                  subtitle: stats(snap),
+                ),
               ),
             ),
           ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          sliver: SliverToBoxAdapter(
-            child: SizedBox(
-              height: 128 * grow,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(flex: 3, child: liked),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: recent),
-                        const SizedBox(height: 8),
-                        Expanded(child: downloads),
-                      ],
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: SizedBox(
+                height: 128 * grow,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 3, child: liked),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: recent),
+                          const SizedBox(height: 8),
+                          Expanded(child: downloads),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
-            child: header,
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
+              child: header,
+            ),
           ),
-        ),
-        playlists,
-        // 底部让出导航栏 / 播放栏盖住的部分
-        SliverPadding(padding: EdgeInsets.only(bottom: padding.bottom + 16)),
-      ],
+          playlists,
+          // 底部让出导航栏 / 播放栏盖住的部分
+          SliverPadding(padding: EdgeInsets.only(bottom: padding.bottom + 16)),
+        ],
+      ),
     );
   }
 }
