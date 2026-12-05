@@ -267,6 +267,7 @@
   "likedSongs": "Liked songs",
   "recentPlays": "Recently played",
   "myPlaylists": "My playlists",
+  "mineStats": "{playlists, plural, =1{1 playlist} other{{playlists} playlists}} · {liked} liked",
   "playlistsCreated": "Created",
   "playlistsCollected": "Saved",
   "shufflePlay": "Shuffle",

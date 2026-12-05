@@ -1132,16 +1132,15 @@ class _GuessCard extends StatelessWidget {
                   style: songStyle.copyWith(fontSize: 17),
                   child: _TickWhileVisible(child: Marquee(s?.name ?? '')),
                 ),
-                if (s != null) ...[
-                  const SizedBox(height: 2),
+                if (s != null)
                   Text(
                     singerNames(s),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white60, fontSize: 13),
                   ),
-                ],
-                const SizedBox(height: 12),
+                // 卡高 200 里中文回退字体的行高偏高，间距再大会超出卡底
+                const SizedBox(height: 6),
                 const _PlayDot(),
               ],
             ),

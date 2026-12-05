@@ -1701,6 +1701,12 @@ abstract class AppLocalizations {
   /// **'我的歌单'**
   String get myPlaylists;
 
+  /// No description provided for @mineStats.
+  ///
+  /// In zh, this message translates to:
+  /// **'{playlists} 个歌单 · 喜欢 {liked} 首'**
+  String mineStats(int playlists, int liked);
+
   /// No description provided for @playlistsCreated.
   ///
   /// In zh, this message translates to:

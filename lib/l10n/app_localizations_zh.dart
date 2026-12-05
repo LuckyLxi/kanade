@@ -885,6 +885,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get myPlaylists => '我的歌单';
 
   @override
+  String mineStats(int playlists, int liked) {
+    return '$playlists 个歌单 · 喜欢 $liked 首';
+  }
+
+  @override
   String get playlistsCreated => '创建的';
 
   @override

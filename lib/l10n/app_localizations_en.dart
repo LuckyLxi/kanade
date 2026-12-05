@@ -935,6 +935,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get myPlaylists => 'My playlists';
 
   @override
+  String mineStats(int playlists, int liked) {
+    String _temp0 = intl.Intl.pluralLogic(
+      playlists,
+      locale: localeName,
+      other: '$playlists playlists',
+      one: '1 playlist',
+    );
+    return '$_temp0 · $liked liked';
+  }
+
+  @override
   String get playlistsCreated => 'Created';
 
   @override

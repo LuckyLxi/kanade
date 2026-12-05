@@ -497,6 +497,17 @@
   "likedSongs": "我喜欢",
   "recentPlays": "最近播放",
   "myPlaylists": "我的歌单",
+  "mineStats": "{playlists} 个歌单 · 喜欢 {liked} 首",
+  "@mineStats": {
+    "placeholders": {
+      "playlists": {
+        "type": "int"
+      },
+      "liked": {
+        "type": "int"
+      }
+    }
+  },
   "playlistsCreated": "创建的",
   "playlistsCollected": "收藏的",
   "shufflePlay": "随机播放",
