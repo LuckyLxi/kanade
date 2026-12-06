@@ -69,11 +69,13 @@ class PagedSliver<T> extends StatelessWidget {
     required this.pager,
     required this.itemBuilder,
     this.emptyText,
+    this.emptyTopPadding = 32,
   });
 
   final Pager<T> pager;
   final Widget Function(BuildContext, List<T>, int) itemBuilder;
   final String? emptyText;
+  final double emptyTopPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -93,6 +95,10 @@ class PagedSliver<T> extends StatelessWidget {
           SliverToBoxAdapter(
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topCenter,
+                children: [...previous, ?current],
+              ),
               child: _footer(context),
             ),
           ),
@@ -118,10 +124,10 @@ class PagedSliver<T> extends StatelessWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) => pager.more());
     }
     if (pager.hasMore && pager.items.isEmpty) {
-      return const Padding(
-        key: ValueKey('first'),
-        padding: EdgeInsets.all(32),
-        child: PageLoading(),
+      return Padding(
+        key: const ValueKey('first'),
+        padding: EdgeInsets.fromLTRB(32, emptyTopPadding, 32, 32),
+        child: const PageLoading(),
       );
     }
     if (pager.hasMore) {
@@ -134,7 +140,7 @@ class PagedSliver<T> extends StatelessWidget {
     if (pager.items.isEmpty) {
       return Padding(
         key: const ValueKey('empty'),
-        padding: const EdgeInsets.all(32),
+        padding: EdgeInsets.fromLTRB(32, emptyTopPadding, 32, 32),
         child: Center(child: Text(emptyText ?? l.noItems)),
       );
     }
@@ -251,5 +257,55 @@ class RenderPinFiller extends RenderSliver {
       paintExtent: calculatePaintOffset(constraints, from: 0, to: extent),
       maxPaintExtent: extent,
     );
+  }
+}
+
+/// 把竖向列表里的一段整体横向挪 [dx]，点击跟着挪。
+class SliverShift extends SingleChildRenderObjectWidget {
+  const SliverShift({super.key, required this.dx, required Widget sliver})
+    : super(child: sliver);
+
+  final double dx;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      RenderSliverShift(dx);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderSliverShift renderObject,
+  ) => renderObject.dx = dx;
+}
+
+class RenderSliverShift extends RenderProxySliver {
+  RenderSliverShift(this._dx);
+
+  double _dx;
+  set dx(double value) {
+    if (value == _dx) return;
+    _dx = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      super.paint(context, offset.translate(_dx, 0));
+
+  @override
+  bool hitTestChildren(
+    SliverHitTestResult result, {
+    required double mainAxisPosition,
+    required double crossAxisPosition,
+  }) => super.hitTestChildren(
+    result,
+    mainAxisPosition: mainAxisPosition,
+    crossAxisPosition: crossAxisPosition - _dx,
+  );
+
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) {
+    super.applyPaintTransform(child, transform);
+    transform.translateByDouble(_dx, 0, 0, 1);
   }
 }

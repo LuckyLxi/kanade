@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -82,6 +81,7 @@ class _SingerBodyState extends State<_SingerBody>
   /// 分类内容的横向偏移，切换和手指左右滑时用。
   late final _shift = AnimationController.unbounded(vsync: this);
   double _drag = 0;
+  bool _dragging = false;
 
   late final _songs = Pager<Song>(
     (_, offset) async {
@@ -151,22 +151,25 @@ class _SingerBodyState extends State<_SingerBody>
   }
 
   void _dragStart(DragStartDetails _) {
+    _dragging = true;
     _shift.stop();
     _drag = _shift.value / 0.4;
   }
 
   void _dragUpdate(DragUpdateDetails d) {
     _drag += d.delta.dx;
-    // 两头没有下一个分类时拉不太动
-    final hasNext = _neighbor(_drag < 0 ? 1 : -1) != null;
-    _shift.value = _drag * (hasNext ? 0.4 : 0.15);
+    if (_neighbor(_drag < 0 ? 1 : -1) == null) _drag = 0;
+    _shift.value = _drag * 0.4;
   }
 
   void _dragEnd(DragEndDetails d) {
+    _dragging = false;
+    final drag = _drag;
+    _drag = 0;
     final v = d.primaryVelocity ?? 0;
-    final step = v.abs() > 400 ? (v < 0 ? 1 : -1) : (_drag < 0 ? 1 : -1);
+    final step = v.abs() > 400 ? (v < 0 ? 1 : -1) : (drag < 0 ? 1 : -1);
     final target = _neighbor(step);
-    if (target != null && (_drag.abs() > 80 || v.abs() > 400)) {
+    if (target != null && (drag.abs() > 80 || v.abs() > 400)) {
       _select(target);
     } else {
       _shift.animateTo(
@@ -175,6 +178,17 @@ class _SingerBodyState extends State<_SingerBody>
         curve: Curves.easeOutCubic,
       );
     }
+  }
+
+  void _dragCancel() {
+    if (!_dragging) return;
+    _dragging = false;
+    _drag = 0;
+    _shift.animateTo(
+      0,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   Pager<VideoBrief> _videoPager(int tag) {
@@ -262,7 +276,7 @@ class _SingerBodyState extends State<_SingerBody>
           onHorizontalDragStart: _dragStart,
           onHorizontalDragUpdate: _dragUpdate,
           onHorizontalDragEnd: _dragEnd,
-          onHorizontalDragCancel: () => _dragEnd(DragEndDetails()),
+          onHorizontalDragCancel: _dragCancel,
           child: CustomScrollView(
             controller: _scroll,
             slivers: [
@@ -317,30 +331,23 @@ class _SingerBodyState extends State<_SingerBody>
                   height: 56,
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
-                    child: PillRow(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      spacing: 12,
-                      children: [
-                        for (final (tab, label) in [
-                          (_Tab.featured, l.singerFeatured),
-                          (_Tab.songs, l.tabSongs),
-                          (_Tab.albums, l.tabAlbums),
-                          (_Tab.videos, l.searchKindVideo),
-                          (_Tab.about, l.singerAbout),
-                        ])
-                          UnderlineTab(
-                            label: label,
-                            selected: _tab == tab,
-                            onTap: () => _select(tab),
-                          ),
+                    child: UnderlineTabs(
+                      labels: [
+                        l.singerFeatured,
+                        l.tabSongs,
+                        l.tabAlbums,
+                        l.searchKindVideo,
+                        l.singerAbout,
                       ],
+                      selected: _tab.index,
+                      onSelect: (i) => _select(_Tab.values[i]),
                     ),
                   ),
                 ),
               ),
               AnimatedBuilder(
                 animation: _shift,
-                builder: (_, child) => _SliverShift(
+                builder: (_, child) => SliverShift(
                   dx: _shift.value,
                   sliver: SliverOpacity(
                     opacity: (1 - _shift.value.abs() / 120).clamp(0.0, 1.0),
@@ -682,54 +689,6 @@ class _SingerBodyState extends State<_SingerBody>
       ),
       const SliverToBoxAdapter(child: BottomSpacer()),
     ];
-  }
-}
-
-/// 把竖向列表里的一段整体横向挪 [dx]，点击跟着挪。
-class _SliverShift extends SingleChildRenderObjectWidget {
-  const _SliverShift({required this.dx, required Widget sliver})
-    : super(child: sliver);
-
-  final double dx;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderSliverShift(dx);
-
-  @override
-  void updateRenderObject(BuildContext context, _RenderSliverShift ro) =>
-      ro.dx = dx;
-}
-
-class _RenderSliverShift extends RenderProxySliver {
-  _RenderSliverShift(this._dx);
-
-  double _dx;
-  set dx(double value) {
-    if (value == _dx) return;
-    _dx = value;
-    markNeedsPaint();
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) =>
-      super.paint(context, offset.translate(_dx, 0));
-
-  @override
-  bool hitTestChildren(
-    SliverHitTestResult result, {
-    required double mainAxisPosition,
-    required double crossAxisPosition,
-  }) => super.hitTestChildren(
-    result,
-    mainAxisPosition: mainAxisPosition,
-    crossAxisPosition: crossAxisPosition - _dx,
-  );
-
-  @override
-  void applyPaintTransform(RenderObject child, Matrix4 transform) {
-    super.applyPaintTransform(child, transform);
-    transform.translateByDouble(_dx, 0, 0, 1);
   }
 }
 

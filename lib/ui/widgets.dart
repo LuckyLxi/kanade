@@ -758,49 +758,149 @@ class Pill extends StatelessWidget {
   }
 }
 
-/// 页面里的一级分类：纯文字，选中的变白，下面一条柠檬绿短线。
-class UnderlineTab extends StatelessWidget {
-  const UnderlineTab({
+/// 页面里的一排一级分类：纯文字，选中的变白，下面的柠檬绿短线滑到选中项下面。
+class UnderlineTabs extends StatefulWidget {
+  const UnderlineTabs({
     super.key,
-    required this.label,
+    required this.labels,
     required this.selected,
-    required this.onTap,
+    required this.onSelect,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16),
+    this.spacing = 12,
   });
 
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onSelect;
+  final EdgeInsetsGeometry padding;
+  final double spacing;
+
+  @override
+  State<UnderlineTabs> createState() => _UnderlineTabsState();
+}
+
+class _UnderlineTabsState extends State<UnderlineTabs> {
+  static const _hPad = 4.0;
+  static const _indicatorWidth = 16.0;
+  static const _indicatorHeight = 3.0;
+  static const _duration = Duration(milliseconds: 280);
+
+  final _scroll = ScrollController();
+  List<double> _widths = const [];
+
+  @override
+  void didUpdateWidget(UnderlineTabs old) {
+    super.didUpdateWidget(old);
+    if (old.selected != widget.selected) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  double _left(int i) {
+    var x = 0.0;
+    for (var j = 0; j < i; j++) {
+      x += _widths[j] + widget.spacing;
+    }
+    return x;
+  }
+
+  void _reveal() {
+    if (!mounted || !_scroll.hasClients) return;
+    final i = widget.selected;
+    if (i < 0 || i >= _widths.length) return;
+    final p = _scroll.position;
+    if (p.maxScrollExtent <= 0) return;
+    final target = _left(i) + _widths[i] / 2 - p.viewportDimension / 2;
+    _scroll.animateTo(
+      target.clamp(p.minScrollExtent, p.maxScrollExtent),
+      duration: _duration,
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+    final scaler = MediaQuery.textScalerOf(context);
+    final dir = Directionality.of(context);
+    final base = DefaultTextStyle.of(context).style
+        .copyWith(fontSize: 15, fontWeight: FontWeight.w700);
+    double widthOf(String label) {
+      final p = TextPainter(
+        text: TextSpan(text: label, style: base),
+        textDirection: dir,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final w = p.width.ceilToDouble() + _hPad * 2;
+      p.dispose();
+      return w;
+    }
+
+    _widths = [for (final label in widget.labels) widthOf(label)];
+    final i = widget.selected.clamp(0, widget.labels.length - 1);
+    final indicatorLeft = _left(i) + (_widths[i] - _indicatorWidth) / 2;
+    return SingleChildScrollView(
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      padding: widget.padding,
+      child: Stack(
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var j = 0; j < widget.labels.length; j++) ...[
+                if (j > 0) SizedBox(width: widget.spacing),
+                SizedBox(
+                  width: _widths[j],
+                  child: InkWell(
+                    onTap: () => widget.onSelect(j),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(_hPad, 6, _hPad, 9),
+                      child: Center(
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 200),
+                          style: base.copyWith(
+                            fontWeight: j == i
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: j == i
+                                ? scheme.onSurface
+                                : scheme.onSurfaceVariant,
+                          ),
+                          child: Text(widget.labels[j], maxLines: 1),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          AnimatedPositioned(
+            duration: _duration,
+            curve: Curves.easeOutCubic,
+            left: indicatorLeft,
+            bottom: 0,
+            width: _indicatorWidth,
+            height: _indicatorHeight,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
-            const SizedBox(height: 6),
-            Container(
-              width: 16,
-              height: 3,
-              decoration: BoxDecoration(
-                color: selected ? scheme.primary : Colors.transparent,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
