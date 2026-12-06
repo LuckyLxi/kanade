@@ -183,7 +183,8 @@ class LightweightLiquidGlass extends StatefulWidget {
     }
   }
 
-  /// Rasterizes the empty-backdrop path used by standalone overlay surfaces.
+  /// Rasterizes the empty-backdrop path used by standalone overlay surfaces,
+  /// including the circular [OvalBorder] clip used by [GlassIconButton].
   /// Loading a FragmentProgram alone does not compile its GPU draw variants.
   static Future<void> warmUpRendering() async {
     await preWarm();
@@ -206,10 +207,18 @@ class LightweightLiquidGlass extends StatefulWidget {
     final pixelRatio = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
     canvas.scale(pixelRatio);
     shader.setImageSampler(0, dummyImage, filterQuality: FilterQuality.medium);
-    for (final offset in [Offset.zero, const Offset(0.5, 0.5)]) {
-      renderer._updateShaderUniforms(
-          size, offset * pixelRatio, Offset(pixelRatio, pixelRatio), Offset.zero, const Size(1, 1));
-      canvas.drawRect(offset & size, Paint()..shader = shader);
+    for (final clipOval in [false, true]) {
+      for (final offset in [Offset.zero, const Offset(0.5, 0.5)]) {
+        final rect = offset & size;
+        canvas.save();
+        if (clipOval) {
+          canvas.clipPath(const OvalBorder().getOuterPath(rect));
+        }
+        renderer._updateShaderUniforms(
+            size, offset * pixelRatio, Offset(pixelRatio, pixelRatio), Offset.zero, const Size(1, 1));
+        canvas.drawRect(rect, Paint()..shader = shader);
+        canvas.restore();
+      }
     }
     final picture = recorder.endRecording();
     try {

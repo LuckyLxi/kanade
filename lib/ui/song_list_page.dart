@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
@@ -72,6 +73,100 @@ class SongListPage extends StatelessWidget {
 
   /// 头部有「全部下载」，歌单（含我喜欢）才有。
   final bool downloadable;
+
+  /// Windows 首次进入歌单页前预热内容区的 Skia 绘制变体（头部渐变/模糊、音质描边标签、封面圆角淡入）。
+  static Future<void> warmUp() async {
+    final pixelRatio =
+        ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+    // 256px 样本图缩绘到 48px 会触发 FilterQuality.medium 的 mipmap 采样路径，与歌单列表封面一致
+    const sampleExtent = 256;
+    final sampleRec = ui.PictureRecorder();
+    Canvas(sampleRec).drawRect(
+      Rect.fromLTWH(0, 0, sampleExtent.toDouble(), sampleExtent.toDouble()),
+      Paint()..color = const Color(0xFF404040),
+    );
+    final samplePic = sampleRec.endRecording();
+    final sampleImg = samplePic.toImageSync(sampleExtent, sampleExtent);
+    samplePic.dispose();
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..scale(pixelRatio);
+    final badge = BoxDecoration(
+      border: Border.all(color: const Color(0x999A9A9A)),
+      borderRadius: BorderRadius.circular(4),
+    ).createBoxPainter();
+    final gradient = const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: [0, 1],
+        colors: [Color(0x59000000), Colors.black],
+      ),
+    ).createBoxPainter();
+    try {
+      const src = Rect.fromLTWH(0, 0, 256, 256);
+      const heroRect = Rect.fromLTWH(0, 0, 128, 128);
+      canvas.save();
+      canvas.clipRect(heroRect);
+      canvas.saveLayer(
+        heroRect,
+        Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+      );
+      canvas.drawImageRect(
+        sampleImg,
+        src,
+        heroRect,
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..color = const Color(0x80FFFFFF),
+      );
+      canvas.restore();
+      canvas.restore();
+      gradient.paint(
+        canvas,
+        Offset.zero,
+        const ImageConfiguration(size: Size(128, 128)),
+      );
+      badge.paint(
+        canvas,
+        const Offset(8, 8),
+        const ImageConfiguration(size: Size(24, 14)),
+      );
+      // 列表封面（48px、圆角 8）淡入与静止态的 FilterQuality.medium + ClipRRect 路径
+      const tileRect = Rect.fromLTWH(8, 32, 48, 48);
+      for (final color in [const Color(0x80FFFFFF), const Color(0xFFFFFFFF)]) {
+        canvas.save();
+        canvas.clipRRect(
+          RRect.fromRectAndRadius(tileRect, const Radius.circular(8)),
+        );
+        canvas.drawImageRect(
+          sampleImg,
+          src,
+          tileRect,
+          Paint()
+            ..filterQuality = FilterQuality.medium
+            ..color = color,
+        );
+        canvas.restore();
+      }
+    } finally {
+      badge.dispose();
+      gradient.dispose();
+      sampleImg.dispose();
+    }
+    final picture = recorder.endRecording();
+    try {
+      final extent = (128 * pixelRatio).ceil();
+      final image = picture.toImageSync(extent, extent);
+      try {
+        await image.toByteData();
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
+  }
 
   static Route<void> playlist(String id, String title) => keyedPage(
     '$_playlistKey$id',

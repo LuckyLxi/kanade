@@ -27,6 +27,7 @@ import 'ui/cover_shadow.dart';
 import 'ui/glass.dart';
 import 'ui/home_shell.dart';
 import 'ui/player_page.dart';
+import 'ui/song_list_page.dart';
 import 'ui/theme.dart';
 import 'ui/theme_reveal.dart';
 import 'ui/title_bar.dart';
@@ -45,9 +46,10 @@ Future<void> initApp({String? dataDir, bool hidden = false}) async {
   unawaited(loadCoverShadow());
   if (Platform.isWindows) {
     unawaited(
-      WidgetsBinding.instance.waitUntilFirstFrameRasterized.then(
-        (_) => PlayerPage.warmUp(),
-      ),
+      WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) async {
+        await PlayerPage.warmUp();
+        await SongListPage.warmUp();
+      }),
     );
   }
   if (!hidden) showWindowAfterFirstFrame();
