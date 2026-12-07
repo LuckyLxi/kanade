@@ -15,6 +15,7 @@ import '../src/rust/api/types.dart';
 import 'pager.dart';
 import 'sheet.dart';
 import 'smooth_scroll.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 /// 取一页评论；`cursor` 第一页是空字符串，之后是上一页返回的游标。
@@ -337,7 +338,6 @@ class _CommentListState extends State<_CommentList>
 
   Widget _build(BuildContext context, Widget? _) {
     final l = AppLocalizations.of(context);
-    final text = Theme.of(context).textTheme;
     final items = _pager.items;
     final error = _pager.error;
     Widget footer;
@@ -365,11 +365,7 @@ class _CommentListState extends State<_CommentList>
         child: Center(child: BouncingDots()),
       );
     } else if (items.isEmpty) {
-      footer = Padding(
-        key: const ValueKey('empty'),
-        padding: const EdgeInsets.all(32),
-        child: Center(child: Text(l.noComments, style: text.bodyMedium)),
-      );
+      footer = const _EmptyComments(key: ValueKey('empty'));
     } else {
       footer = const SizedBox(key: ValueKey('end'), height: 24);
     }
@@ -401,6 +397,11 @@ class _CommentListState extends State<_CommentList>
           SliverToBoxAdapter(
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
+              // 默认居中叠放，旧的高一些时新内容会先偏下，旧的移走后再跳上去
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topCenter,
+                children: [...previous, ?current],
+              ),
               child: footer,
             ),
           ),
@@ -408,6 +409,172 @@ class _CommentListState extends State<_CommentList>
       ),
     );
   }
+}
+
+/// 没有评论时的缺省图：两个对话气泡依次弹出，大气泡里的三个点挨个冒出来，播一次停住。
+class _EmptyComments extends StatefulWidget {
+  const _EmptyComments({super.key});
+
+  @override
+  State<_EmptyComments> createState() => _EmptyCommentsState();
+}
+
+class _EmptyCommentsState extends State<_EmptyComments>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1;
+    } else if (_controller.isDismissed) {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          RepaintBoundary(
+            child: CustomPaint(
+              size: const Size(180, 120),
+              painter: _EmptyCommentsPainter(
+                _controller,
+                bubble: scheme.surfaceContainerHighest,
+                ink: scheme.onSurface,
+                muted: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(l.noComments, style: TextStyle(color: scheme.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyCommentsPainter extends CustomPainter {
+  _EmptyCommentsPainter(
+    this.progress, {
+    required this.bubble,
+    required this.ink,
+    required this.muted,
+  }) : super(repaint: progress);
+
+  final Animation<double> progress;
+  final Color bubble;
+  final Color ink;
+  final Color muted;
+
+  /// `t` 在 [begin, end] 区间里走一遍回弹曲线，区间外夹到 0 或 1。
+  static double _pop(double t, double begin, double end) => Curves.easeOutBack
+      .transform(((t - begin) / (end - begin)).clamp(0.0, 1.0));
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = progress.value;
+    final big = Rect.fromCenter(
+      center: Offset(size.width / 2 - 14, size.height / 2 + 10),
+      width: 100,
+      height: 64,
+    );
+    // 尾巴尖是弹出的支点，气泡像从那儿长出来
+    final bigTip = Offset(big.left + 14, big.bottom + 12);
+    _scaled(canvas, bigTip, _pop(t, 0, 0.4), () {
+      final path = _bubble(big, bigTip, big.left + 20, big.left + 40);
+      canvas.drawPath(path, Paint()..color = bubble);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..color = ink.withValues(alpha: 0.06),
+      );
+      for (var i = 0; i < 3; i++) {
+        final s = _pop(t, 0.45 + i * 0.12, 0.7 + i * 0.12);
+        if (s <= 0) continue;
+        canvas.drawCircle(
+          big.center + Offset((i - 1) * 22.0, 0),
+          6 * s,
+          Paint()..color = muted.withValues(alpha: 0.6),
+        );
+      }
+    });
+
+    final small = Rect.fromCenter(
+      center: Offset(big.right + 6, big.top - 8),
+      width: 48,
+      height: 34,
+    );
+    final smallTip = Offset(small.right - 8, small.bottom + 9);
+    _scaled(canvas, smallTip, _pop(t, 0.25, 0.6), () {
+      canvas.drawPath(
+        _bubble(small, smallTip, small.right - 26, small.right - 14),
+        Paint()..color = KanadeColors.lime,
+      );
+      final line = Paint()
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFF141414).withValues(alpha: 0.7);
+      final y = small.center.dy;
+      canvas.drawLine(
+        Offset(small.left + 12, y - 5),
+        Offset(small.right - 12, y - 5),
+        line,
+      );
+      canvas.drawLine(
+        Offset(small.left + 12, y + 5),
+        Offset(small.right - 20, y + 5),
+        line,
+      );
+    });
+  }
+
+  /// 圆角矩形加一个指向 `tip` 的尾巴，尾巴根在底边 `from` 到 `to` 之间。
+  Path _bubble(Rect rect, Offset tip, double from, double to) {
+    return Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2.6)),
+      )
+      ..moveTo(from, rect.bottom - 1)
+      ..lineTo(tip.dx, tip.dy)
+      ..lineTo(to, rect.bottom - 1)
+      ..close();
+  }
+
+  void _scaled(Canvas canvas, Offset pivot, double scale, VoidCallback draw) {
+    if (scale <= 0) return;
+    canvas
+      ..save()
+      ..translate(pivot.dx, pivot.dy)
+      ..scale(scale)
+      ..translate(-pivot.dx, -pivot.dy);
+    draw();
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_EmptyCommentsPainter old) =>
+      old.progress != progress ||
+      old.bubble != bubble ||
+      old.ink != ink ||
+      old.muted != muted;
 }
 
 /// 一周内显示“3 天前”这样的相对时间，更早的只显示日期。
