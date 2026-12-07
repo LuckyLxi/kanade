@@ -34,6 +34,12 @@ abstract final class KanadeGlass {
       ? GlassBackdropSource(captureBounds: captureBounds, child: child)
       : child;
 
+  /// 里面的玻璃不采样外层的共享纹理，和播放栏一样直接模糊背后。
+  /// Windows 上采样共享纹理、直接画进窗口的玻璃要一个别处都没编过的 GL 程序，
+  /// 第一次弹出现编卡 100ms 以上。播放栏的弹层底色几乎不透明，两种画法看不出区别。
+  static Widget liveBackdrop({required Widget child}) =>
+      Platform.isWindows ? GlassBackdropScope(child: child) : child;
+
   static GlassQuality get navigationQuality =>
       !_isFlutterTest &&
           !Platform.isWindows &&

@@ -260,8 +260,14 @@ class _DesktopBarContent extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Flexible(child: _QualityButton(color: muted)),
-                DesktopQueueButton(color: muted),
+                Flexible(
+                  child: KanadeGlass.liveBackdrop(
+                    child: _QualityButton(color: muted),
+                  ),
+                ),
+                KanadeGlass.liveBackdrop(
+                  child: DesktopQueueButton(color: muted),
+                ),
                 const SizedBox(width: 4),
                 _VolumeControl(iconColor: muted),
               ],

@@ -299,7 +299,7 @@ class GlassDropdownState<T> extends State<GlassDropdown<T>>
           context,
           quality: KanadeGlass.navigationQuality,
         ).copyWith(
-          blur: GlassDropdown._blur,
+          blur: premium ? GlassDropdown._blur : null,
           glassColor: premium
               ? null
               : scheme.surfaceContainerHigh.withValues(alpha: 0.6),
