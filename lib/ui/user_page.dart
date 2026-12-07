@@ -8,6 +8,7 @@ import '../src/rust/api/types.dart';
 import 'keyed_route.dart';
 import 'follow_button.dart';
 import 'glass.dart';
+import 'pager.dart';
 import 'playlist_actions.dart';
 import 'profile_layout.dart';
 import 'singer_page.dart' show AlbumTile;

@@ -12,6 +12,7 @@ import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
+import 'pager.dart';
 import 'sheet.dart';
 import 'smooth_scroll.dart';
 import 'widgets.dart';
@@ -275,12 +276,20 @@ class _CommentList extends StatefulWidget {
 
 class _CommentListState extends State<_CommentList>
     with AutomaticKeepAliveClientMixin {
-  final List<Comment> _items = [];
   String _cursor = '';
-  bool _hasMore = true;
-  bool _loading = false;
-  Object? _error;
-  final _stagger = EntranceStagger.list();
+
+  late final Pager<Comment> _pager = Pager((_, _) async {
+    final p = await widget.load(_cursor);
+    // 防止翻页游标不准时出现重复
+    final seen = {for (final c in _pager.items) c.id};
+    final fresh = [
+      for (final c in p.comments)
+        if (seen.add(c.id)) c,
+    ];
+    _cursor = p.cursor;
+    if (mounted) widget.onTotal?.call(p.total);
+    return (fresh, p.hasMore);
+  });
 
   /// 回复面板会传进它自己的 controller（拖动面板用），否则用自己的。
   final _scroll = SmoothScrollController();
@@ -291,70 +300,52 @@ class _CommentListState extends State<_CommentList>
   @override
   void initState() {
     super.initState();
-    _more();
+    _pager.more();
   }
 
   @override
   void dispose() {
+    _pager.dispose();
     _scroll.dispose();
     super.dispose();
-  }
-
-  Future<void> _more() async {
-    if (_loading || !_hasMore) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final p = await widget.load(_cursor);
-      if (!mounted) return;
-      setState(() {
-        // 防止翻页游标不准时出现重复
-        final seen = _items.map((c) => c.id).toSet();
-        final fresh = p.comments.where((c) => seen.add(c.id)).toList();
-        _items.addAll(fresh);
-        _cursor = p.cursor;
-        _hasMore = p.hasMore && fresh.isNotEmpty;
-      });
-      widget.onTotal?.call(p.total);
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    return ListenableBuilder(listenable: _pager, builder: _build);
+  }
+
+  Widget _build(BuildContext context, Widget? _) {
     final l = AppLocalizations.of(context);
     final text = Theme.of(context).textTheme;
+    final items = _pager.items;
+    final error = _pager.error;
     Widget footer;
-    if (_error != null) {
+    if (error != null) {
       footer = Center(
         key: const ValueKey('error'),
         child: TextButton(
-          onPressed: _more,
+          onPressed: _pager.retry,
           child: Text(
-            l.loadFailed(errorText(l, _error!)),
+            l.loadFailed(errorText(l, error)),
             textAlign: TextAlign.center,
           ),
         ),
       );
-    } else if (_loading && _items.isEmpty) {
+    } else if (_pager.loading && items.isEmpty) {
       footer = const Padding(
         key: ValueKey('first'),
         padding: EdgeInsets.all(32),
         child: PageLoading(),
       );
-    } else if (_loading) {
+    } else if (_pager.loading) {
       footer = const Padding(
         key: ValueKey('more'),
         padding: EdgeInsets.all(16),
         child: Center(child: BouncingDots()),
       );
-    } else if (_items.isEmpty) {
+    } else if (items.isEmpty) {
       footer = Padding(
         key: const ValueKey('empty'),
         padding: const EdgeInsets.all(32),
@@ -365,19 +356,19 @@ class _CommentListState extends State<_CommentList>
     }
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n.metrics.extentAfter < 400 && _error == null) _more();
+        if (n.metrics.extentAfter < 400) _pager.more();
         return false;
       },
       child: CustomScrollView(
         controller: widget.controller ?? _scroll,
         slivers: [
           SliverList.builder(
-            itemCount: _items.length,
+            itemCount: items.length,
             itemBuilder: (_, i) {
-              final tile = CommentTile(_items[i], reply: widget.reply);
+              final tile = CommentTile(items[i], reply: widget.reply);
               return Entrance(
-                key: ObjectKey(_items[i]),
-                delay: _stagger.delay(i),
+                key: ObjectKey(items[i]),
+                delay: _pager.stagger.delay(i),
                 child: widget.reply || i == 0
                     ? tile
                     : Column(

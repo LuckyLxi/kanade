@@ -4,63 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
 import '../l10n/l10n_ext.dart';
+import 'pager.dart';
 import 'widgets.dart';
-
-/// 返回这一页的条目和“后面还有没有”；`page` 是已经取过几次，`offset` 是已有条数。
-typedef PageFetch<T> = Future<(List<T>, bool)> Function(int page, int offset);
-
-/// 一个分类的翻页数据，放在页面 State 里，切走再切回来不用重新加载。
-class Pager<T> extends ChangeNotifier {
-  Pager(this._fetch, {List<T> initial = const [], this.hasMore = true})
-    : items = [...initial],
-      _page = initial.isEmpty ? 0 : 1,
-      stagger = EntranceStagger.list(revealed: initial.length);
-
-  final PageFetch<T> _fetch;
-  final List<T> items;
-
-  /// 放这里而不是列表里，切走再切回来不会重播入场动画。
-  final EntranceStagger stagger;
-  int _page;
-
-  /// 只由 [more] 更新。
-  bool hasMore;
-  bool _loading = false;
-  bool _disposed = false;
-  Object? _error;
-
-  bool get loading => _loading;
-  Object? get error => _error;
-
-  Future<void> more() async {
-    if (_disposed || _loading || !hasMore || _error != null) return;
-    _loading = true;
-    notifyListeners();
-    try {
-      final (next, more) = await _fetch(_page, items.length);
-      if (_disposed) return;
-      items.addAll(next);
-      _page++;
-      hasMore = more && next.isNotEmpty;
-    } catch (e) {
-      if (_disposed) return;
-      _error = e;
-    }
-    _loading = false;
-    notifyListeners();
-  }
-
-  void retry() {
-    _error = null;
-    more();
-  }
-
-  @override
-  void dispose() {
-    _disposed = true;
-    super.dispose();
-  }
-}
 
 /// [Pager] 的列表；滚到末尾那一格被建出来时自动取下一页。
 class PagedSliver<T> extends StatelessWidget {

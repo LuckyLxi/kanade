@@ -12,6 +12,7 @@ import 'keyed_route.dart';
 import 'album_page.dart';
 import 'follow_button.dart';
 import 'glass.dart';
+import 'pager.dart';
 import 'profile_layout.dart';
 import 'smooth_scroll.dart';
 import 'video_tile.dart';

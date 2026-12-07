@@ -11,6 +11,7 @@ import '../player/player_controller.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'keyed_route.dart';
+import 'pager.dart';
 import 'playlist_actions.dart';
 import 'song_list_page.dart';
 import 'toast.dart';
@@ -42,76 +43,48 @@ class _FeedColumnState extends State<_FeedColumn> {
   /// 卡片最窄这么宽，窗口宽时多排几列。
   static const _minCardWidth = 200.0;
 
-  final _cards = <FeedCard>[];
+  /// 换一批也带上，看过的卡片不会再出现。
   final _seen = <String>[];
-  var _page = 0;
-  var _hasMore = true;
-  var _loading = false;
-  Object? _error;
 
-  final _stagger = EntranceStagger();
+  late final _pager = Pager<FeedCard>((page, _) async {
+    final p = await api.getFeedColumn(page: page + 1, seen: _seen);
+    _seen.addAll(p.seen);
+    return (p.cards, p.cards.isNotEmpty);
+  }, stagger: EntranceStagger());
 
   @override
   void initState() {
     super.initState();
-    _loadMore();
+    _pager.more();
   }
 
-  Future<void> _loadMore() async {
-    if (_loading || !_hasMore || _error != null) return;
-    setState(() => _loading = true);
-    try {
-      final page = await api.getFeedColumn(page: _page + 1, seen: _seen);
-      if (!mounted) return;
-      setState(() {
-        _page++;
-        _seen.addAll(page.seen);
-        _cards.addAll(page.cards);
-        _hasMore = page.cards.isNotEmpty;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+  @override
+  void dispose() {
+    _pager.dispose();
+    super.dispose();
   }
 
-  void _retry() {
-    setState(() => _error = null);
-    _loadMore();
-  }
-
-  /// 换一批：从第一页重新取，已经看过的卡片照样带上，不会再出现。
+  /// 换一批：从第一页重新取。
   Future<void> _refresh() async {
-    if (_loading) return;
     final l = AppLocalizations.of(context);
     final overlay = Overlay.of(context, rootOverlay: true);
-    _loading = true;
     try {
-      final page = await api.getFeedColumn(page: 1, seen: _seen);
-      if (!mounted) return;
-      setState(() {
-        _page = 1;
-        _stagger.reset();
-        _seen.addAll(page.seen);
-        _cards
-          ..clear()
-          ..addAll(page.cards);
-        _hasMore = page.cards.isNotEmpty;
-        _error = null;
-      });
+      await _pager.reload();
     } catch (e) {
       Toast.show(overlay, l.loadFailed(errorText(l, e)), kind: ToastKind.error);
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _pager, builder: _build);
+
+  Widget _build(BuildContext context, Widget? _) {
     final l = AppLocalizations.of(context);
+    final cards = _pager.items;
+    final error = _pager.error;
     // 第一页没取到卡片就整块不显示，不留一个空标题
-    if (_cards.isEmpty && !_loading && _error == null) {
+    if (cards.isEmpty && !_pager.loading && error == null) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
     return SliverMainAxisGroup(
@@ -131,15 +104,15 @@ class _FeedColumnState extends State<_FeedColumn> {
                   .clamp(2, 6),
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
-              childCount: _cards.length,
+              childCount: cards.length,
               itemBuilder: (context, i) {
-                // 快滑到底时取下一页；不能在 build 里 setState，放到这一帧之后
-                if (i >= _cards.length - 4) scheduleMicrotask(_loadMore);
+                // 快滑到底时取下一页；不能在 build 里通知，放到这一帧之后
+                if (i >= cards.length - 4) scheduleMicrotask(_pager.more);
                 return Entrance(
                   // 换一批后同一个位置是新卡片，要重新入场
-                  key: ObjectKey(_cards[i]),
-                  delay: _stagger.delay(i),
-                  child: _Card(_cards[i]),
+                  key: ObjectKey(cards[i]),
+                  delay: _pager.stagger.delay(i),
+                  child: _Card(cards[i]),
                 );
               },
             ),
@@ -149,15 +122,15 @@ class _FeedColumnState extends State<_FeedColumn> {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Center(
-              child: _error != null
+              child: error != null
                   ? TextButton(
-                      onPressed: _retry,
+                      onPressed: _pager.retry,
                       child: Text(
-                        l.loadFailed(errorText(l, _error!)),
+                        l.loadFailed(errorText(l, error)),
                         textAlign: TextAlign.center,
                       ),
                     )
-                  : _loading
+                  : _pager.loading
                   ? const BouncingDots()
                   : const SizedBox.shrink(),
             ),
