@@ -312,10 +312,10 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
   /// 见过是红心的歌。红心列表还没拉到时全都不算喜欢，只有从喜欢变成不喜欢才拿掉。
   final _seenLiked = <int>{};
 
-  /// 正在收起的行，收完才从 [_songs] 里去掉。
-  final _leaving = Map<Song, CurvedAnimation>.identity();
+  /// 正在收起或展开的行；收起的收完才从 [_songs] 里去掉。
+  final _sizing = Map<Song, CurvedAnimation>.identity();
 
-  /// 收起时用的行高，开始收起前从定高列表里取。
+  /// 收起 / 展开时用的行高，开始前从定高列表里取。
   double? _extent;
 
   @override
@@ -335,11 +335,11 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
     _seenLiked.add(id);
     final existing = _songs.where((s) => s.id.toInt() == id).firstOrNull;
     if (existing == null) {
-      setState(() => _songs.insert(0, song));
+      _enter(song);
       return;
     }
     // 收起途中又点了喜欢：原地展开回来
-    if (_leaving.containsKey(existing)) _animate(existing, out: false);
+    if (_sizing.containsKey(existing)) _animate(existing, out: false);
   }
 
   void _onLikedChanged() {
@@ -358,28 +358,48 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
     if (gone.isNotEmpty) _leave(gone);
   }
 
-  /// 淡出并收起高度，下面的行跟着往上移，和下载页删歌一样。
-  void _leave(List<Song> songs) {
-    if (_leaving.isEmpty) {
+  /// 拿到定高列表的行高才能做收起 / 展开动画；列表还没排出来时返回 false。
+  bool _measure() {
+    if (_sizing.isEmpty) {
       final list = _listKey.currentContext?.findRenderObject();
       _extent = list is RenderSliverFixedExtentBoxAdaptor
           ? list.itemExtent
           : null;
     }
-    if (_extent == null) {
+    return _extent != null;
+  }
+
+  CurvedAnimation _sizeAnimation(double value) => CurvedAnimation(
+    parent: AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      value: value,
+    ),
+    curve: Curves.easeInOutCubic,
+  );
+
+  /// 新加的红心从最前面展开淡入，下面的行跟着往下移。
+  void _enter(Song song) {
+    if (!_measure()) {
+      setState(() => _songs.insert(0, song));
+      return;
+    }
+    setState(() {
+      _songs.insert(0, song);
+      _sizing[song] = _sizeAnimation(0);
+      _animate(song, out: false);
+    });
+  }
+
+  /// 淡出并收起高度，下面的行跟着往上移，和下载页删歌一样。
+  void _leave(List<Song> songs) {
+    if (!_measure()) {
       setState(() => _songs.removeWhere(songs.contains));
       return;
     }
     setState(() {
       for (final s in songs) {
-        _leaving[s] ??= CurvedAnimation(
-          parent: AnimationController(
-            vsync: this,
-            duration: const Duration(milliseconds: 280),
-            value: 1,
-          ),
-          curve: Curves.easeInOutCubic,
-        );
+        _sizing[s] ??= _sizeAnimation(1);
         _animate(s, out: true);
       }
     });
@@ -387,13 +407,13 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
 
   /// 收起或展开回来；中途换方向时上一次的回调不会再触发。
   void _animate(Song s, {required bool out}) {
-    final a = _leaving[s]!;
+    final a = _sizing[s]!;
     final c = a.parent as AnimationController;
     (out ? c.reverse() : c.forward()).then((_) {
       if (!mounted) return;
       setState(() {
         if (out) _songs.remove(s);
-        _leaving.remove(s);
+        _sizing.remove(s);
       });
       a.dispose();
       c.dispose();
@@ -449,7 +469,7 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
   void dispose() {
     _library?.removeListener(_onLikedChanged);
     _likedSub?.cancel();
-    for (final a in _leaving.values) {
+    for (final a in _sizing.values) {
       a.dispose();
       (a.parent as AnimationController).dispose();
     }
@@ -630,7 +650,7 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
                 ),
               )
             // 每行一样高，定位按钮才能直接算出某一首的位置；样板行拿第一首排，空歌单不放
-            else if (shown.isNotEmpty && _leaving.isEmpty)
+            else if (shown.isNotEmpty && _sizing.isEmpty)
               SliverPrototypeExtentList.builder(
                 key: _listKey,
                 prototypeItem: SongTile(
@@ -641,18 +661,18 @@ class _BodyState extends State<_Body> with TickerProviderStateMixin {
                 itemCount: shown.length,
                 itemBuilder: (context, i) => row(i),
               )
-            // 收起途中行高不一样，暂时换成变高列表，收完换回来
+            // 收起 / 展开途中行高不一样，暂时换成变高列表，完了换回来
             else if (shown.isNotEmpty)
               AnimatedBuilder(
-                animation: Listenable.merge(_leaving.values.toList()),
+                animation: Listenable.merge(_sizing.values.toList()),
                 builder: (context, _) => SliverVariedExtentList.builder(
                   key: _listKey,
                   itemCount: shown.length,
                   itemExtentBuilder: (i, _) => i < shown.length
-                      ? _extent! * (_leaving[shown[i]]?.value ?? 1)
+                      ? _extent! * (_sizing[shown[i]]?.value ?? 1)
                       : null,
                   itemBuilder: (context, i) {
-                    final a = _leaving[shown[i]];
+                    final a = _sizing[shown[i]];
                     if (a == null) return row(i);
                     return IgnorePointer(
                       child: SizeTransition(
