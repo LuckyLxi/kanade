@@ -19,6 +19,7 @@ import 'liked_recommend.dart';
 import 'player_error.dart';
 import 'player_session_store.dart';
 import 'smart_shuffle.dart';
+import 'startup_cover.dart';
 import 'volume_fade.dart';
 
 enum PlayMode { sequence, repeatOne, shuffle }
@@ -339,6 +340,7 @@ class PlayerController extends ChangeNotifier {
     unawaited(refreshQualities());
     final song = current;
     if (song == null) return;
+    unawaited(StartupCover.save(song.coverUrl));
     unawaited(_loadLyric(song, token));
     if (!isLocalSong(song)) unawaited(_loadChorus(song, token));
   }

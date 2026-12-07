@@ -17,6 +17,7 @@ import 'library/library_controller.dart';
 import 'player/floating_lyrics.dart';
 import 'player/media_session.dart';
 import 'player/player_controller.dart';
+import 'player/startup_cover.dart';
 import 'settings/locale_controller.dart';
 import 'settings/lyric_settings.dart';
 import 'settings/lyrics_window_settings.dart';
@@ -41,6 +42,7 @@ Future<void> initApp({String? dataDir, bool hidden = false}) async {
   await setupWindow();
   final directory = dataDir ?? (await getApplicationSupportDirectory()).path;
   await api.initCore(dataDir: directory);
+  await StartupCover.load(directory);
   // 预热玻璃着色器，避免第一次出现玻璃时闪白
   await KanadeGlass.initialize();
   unawaited(loadCoverShadow());
