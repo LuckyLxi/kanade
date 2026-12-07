@@ -4,11 +4,11 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:record/record.dart';
 
-import '../data/recognition_pcm.dart';
 import '../player/player_controller.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'device_capture.dart';
+import 'recognition_pcm.dart';
 
 enum RecognitionPhase { listening, paused, found, notFound, failed }
 
