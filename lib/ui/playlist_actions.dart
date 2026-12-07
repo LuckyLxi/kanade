@@ -156,8 +156,8 @@ Future<void> showPlaylistMenu(
           final value = snap.data;
           return ContextMenuItem(
             icon: value == true
-                ? Icons.bookmark_rounded
-                : Icons.bookmark_border_rounded,
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
             label: value == true ? l.unfavPlaylist : l.favPlaylist,
             onTap: value == null
                 ? null

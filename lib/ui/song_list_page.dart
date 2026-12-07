@@ -14,6 +14,7 @@ import '../library/library_controller.dart';
 import '../player/player_controller.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
+import 'comments_page.dart';
 import 'download_actions.dart';
 import 'keyed_route.dart';
 import 'glass.dart';
@@ -1014,9 +1015,23 @@ class _ActionsState extends State<_Actions> {
                   onPressed: _toggleFav,
                   icon: Icon(
                     faved
-                        ? Icons.bookmark_rounded
-                        : Icons.bookmark_border_rounded,
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
                   ),
+                ),
+              if (playlistId(ModalRoute.of(context)) case final id?
+                  when int.tryParse(id) != null)
+                IconButton(
+                  tooltip: l.comments,
+                  onPressed: () => Navigator.of(context).push(
+                    CommentsPage.playlist(
+                      int.parse(id),
+                      widget.d.title,
+                      widget.d.creator,
+                      widget.d.cover,
+                    ),
+                  ),
+                  icon: const Icon(Icons.comment_outlined),
                 ),
               IconButton(
                 tooltip: l.multiSelect,

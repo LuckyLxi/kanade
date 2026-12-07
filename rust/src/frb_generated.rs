@@ -4222,6 +4222,7 @@ impl SseDecode for crate::api::types::CommentTarget {
         return match inner {
             0 => crate::api::types::CommentTarget::Song,
             1 => crate::api::types::CommentTarget::Album,
+            2 => crate::api::types::CommentTarget::Playlist,
             _ => unreachable!("Invalid variant for CommentTarget: {}", inner),
         };
     }
@@ -6305,6 +6306,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::CommentTarget {
         match self {
             Self::Song => 0.into_dart(),
             Self::Album => 1.into_dart(),
+            Self::Playlist => 2.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7942,6 +7944,7 @@ impl SseEncode for crate::api::types::CommentTarget {
             match self {
                 crate::api::types::CommentTarget::Song => 0,
                 crate::api::types::CommentTarget::Album => 1,
+                crate::api::types::CommentTarget::Playlist => 2,
                 _ => {
                     unimplemented!("");
                 }

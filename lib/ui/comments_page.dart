@@ -65,6 +65,25 @@ class CommentsPage extends StatefulWidget {
     ),
   );
 
+  static Route<void> playlist(
+    int id,
+    String title,
+    String creator,
+    String coverUrl,
+  ) => MaterialPageRoute(
+    builder: (_) => CommentsPage(
+      title: title,
+      subtitle: creator,
+      coverUrl: coverUrl,
+      load: (sort, cursor) => api.getCommentFeed(
+        target: CommentTarget.playlist,
+        id: id,
+        sort: sort,
+        cursor: cursor,
+      ),
+    ),
+  );
+
   @override
   State<CommentsPage> createState() => _CommentsPageState();
 }

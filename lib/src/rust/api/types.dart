@@ -261,6 +261,9 @@ enum CommentTarget {
 
   /// id 是专辑的数字 id
   album,
+
+  /// id 是歌单的数字 id（tid）
+  playlist,
 }
 
 /// 黑名单里的一首歌或一位歌手。歌曲的 `name` 是“歌名 - 歌手”。

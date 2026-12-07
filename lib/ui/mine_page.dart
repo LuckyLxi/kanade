@@ -737,7 +737,7 @@ class _LoggedInState extends State<_LoggedIn> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(
-                  width: 280,
+                  width: 320,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
                     child: Column(

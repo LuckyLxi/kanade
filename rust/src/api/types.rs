@@ -672,6 +672,8 @@ pub enum CommentTarget {
     Song,
     /// id 是专辑的数字 id
     Album,
+    /// id 是歌单的数字 id（tid）
+    Playlist,
 }
 
 #[derive(Debug, Clone)]

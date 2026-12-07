@@ -182,6 +182,7 @@ fn biz_type(target: CommentTarget) -> i64 {
     match target {
         CommentTarget::Song => 1,
         CommentTarget::Album => 2,
+        CommentTarget::Playlist => 3,
     }
 }
 
@@ -639,5 +640,20 @@ mod tests {
         println!("replies: cnt={} total={} pages={} got={got}", root.reply_count, replies[0].total, replies.len());
         assert!(replies[0].comments.len() == 6 && replies[1].comments.len() == 5 && unique(&replies));
         assert_eq!(got as u32, replies[0].total, "回复没有取完");
+    }
+
+    /// 歌单评论：BizType 3，id 用歌单 tid。
+    #[tokio::test]
+    #[ignore = "需要联网"]
+    async fn reads_playlist_comments() {
+        let feed = crate::qq::recommend::recommend_feed().await.unwrap();
+        let ids: Vec<i64> = feed.sections.iter().flat_map(|s| &s.playlists).filter_map(|p| p.id.parse().ok()).filter(|&id| id != 0).take(5).collect();
+        let mut found = false;
+        for id in ids {
+            let f = comment_feed(CommentTarget::Playlist, id, CommentSort::Hot, "").await.unwrap();
+            println!("playlist {id}: comments={} total={}", f.comments.len(), f.total);
+            found |= !f.comments.is_empty() && f.total > 0;
+        }
+        assert!(found, "推荐歌单都没取到评论");
     }
 }

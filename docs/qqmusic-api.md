@@ -537,7 +537,7 @@ VID 是字符串：搜索结果的 `vid`、歌曲的 `mv.vid`（`mv.id=0` 时也
 
 实现：[detail.rs](../rust/src/qq/detail.rs) `comment_feed`、`reply_feed`。模块 `music.globalComment.CommentRead`，通用 + 内嵌页公参，参数照抄 Android 客户端。只读，不能发表、删除或点赞。本地不检查登录。
 
-`BizType=1` 是歌曲，`2` 是专辑；`BizId` 是对应数字 ID 的字符串。每页 15 条。
+`BizType=1` 是歌曲，`2` 是专辑，`3` 是歌单（`BizId` 用歌单 tid）；`BizId` 是对应数字 ID 的字符串。每页 15 条。
 
 所有评论列表共用的参数：`BizType`、`BizId`、`PageSize=15`、`LastCommentSeqNo`、`PicEnable=1`、`LastTotal`、`LastTotalVer`（第一页 `"0"`，之后是上一页的 `TotalVer`）、`LastRspVer`（第一页的 `RspVer`，后续页的响应里它是空的）、`CmListUIVer=1`、`AudioEnable=1`。
 
