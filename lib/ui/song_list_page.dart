@@ -179,15 +179,16 @@ class SongListPage extends StatelessWidget {
         final mine = context.read<LibraryController>().ownPlaylist(id);
         final d = await api.getPlaylistDetail(id: id);
         final owned = await mine;
-        // “我喜欢”自带的封面是一张固定的红心图，铺满头部不好看，换成第一首歌的封面
-        final liked =
-            owned != null && isLikedPlaylist(owned) && d.songs.isNotEmpty;
+        final liked = owned != null && isLikedPlaylist(owned);
         return (
           title: d.title,
-          cover: liked ? d.songs.first.coverUrl : d.coverUrl,
-          creator: d.creator,
-          creatorAvatar: d.creatorAvatar,
-          creatorEuin: d.creatorEuin,
+          // “我喜欢”自带的封面是一张固定的红心图，铺满头部不好看，换成第一首歌的封面
+          cover: liked && d.songs.isNotEmpty
+              ? d.songs.first.coverUrl
+              : d.coverUrl,
+          creator: liked ? '' : d.creator,
+          creatorAvatar: liked ? '' : d.creatorAvatar,
+          creatorEuin: liked ? '' : d.creatorEuin,
           favId: owned == null ? id : null,
           period: '',
           description: d.description,
@@ -1040,7 +1041,7 @@ class _ActionsState extends State<_Actions> {
                   ),
                 ),
               if (playlistId(ModalRoute.of(context)) case final id?
-                  when int.tryParse(id) != null)
+                  when !widget.liked && int.tryParse(id) != null)
                 IconButton(
                   tooltip: l.comments,
                   onPressed: () => Navigator.of(context).push(
