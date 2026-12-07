@@ -24,10 +24,10 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 ### Playback
 
-`lib/player/player_controller.dart` is an abstract class whose only implementation is the `part` `_LocalPlayerController` (`local_player_controller.dart`), which owns a media_kit `Player`. Android and Windows both run it in the UI engine; on Android that engine is the one `audio_service` creates and caches, so it keeps playing after the activity goes away (the media button can also start it headless, which runs the full `main()`).
+`PlayerController` (`lib/player/player_controller.dart`) owns the queue, playback state and a media_kit `Player`. Android and Windows both run it in the UI engine; on Android that engine is the one `audio_service` creates and caches, so it keeps playing after the activity goes away (the media button can also start it headless, which runs the full `main()`).
 
-- Shared logic in the abstract `PlayerController`: the queue and position persist through `PlayerSessionStore` (prefs `last_session` / `last_session_queue`; the queue is rewritten only when it is replaced), and smart shuffle ordering comes from `smart_shuffle.dart` (play history scoring, singer spacing). Recommendations mixed into 我喜欢 come from `liked_recommend.dart`.
-- `_LocalPlayerController` delegates to helpers: `MpvAudioEffects` (`audio_effects.dart`) adds and removes float output and the equalizer as mpv `af` filters labelled `@kanade*` through `native.command`, and sets volume normalization through mpv's `replaygain-fallback` property (this libmpv has no ffmpeg `volume` filter); `VolumeFade` (`volume_fade.dart`) multiplies fade-in/out on top of the user's volume.
+- The queue and position persist through `PlayerSessionStore` (prefs `last_session` / `last_session_queue`; the queue is rewritten only when it is replaced), and smart shuffle ordering comes from `smart_shuffle.dart` (play history scoring, singer spacing). Recommendations mixed into 我喜欢 come from `liked_recommend.dart`.
+- `PlayerController` delegates to helpers: `MpvAudioEffects` (`audio_effects.dart`) adds and removes float output and the equalizer as mpv `af` filters labelled `@kanade*` through `native.command`, and sets volume normalization through mpv's `replaygain-fallback` property (this libmpv has no ffmpeg `volume` filter); `VolumeFade` (`volume_fade.dart`) multiplies fade-in/out on top of the user's volume.
 - MV (`lib/ui/mv_page.dart`, detail from `rust/src/qq/mv.rs`) has its own media_kit `Player` + `VideoController` that opens the stream URL directly, outside `PlayerController` and the audio cache relay; opening it pauses `PlayerController`.
 
 ### Audio sources and caching

@@ -1,4 +1,4 @@
-// 看 32 位浮点输出开关实际交给系统的格式，用的 mpv 命令和 _LocalPlayerController 一样。
+// 看 32 位浮点输出开关实际交给系统的格式，用的 mpv 命令和 PlayerController 一样。
 // Windows 共享模式本来就是 float，只能在手机上跑：
 // flutter test integration_test/float_output_test.dart -d cde2d04 --no-uninstall
 // 有 android/key.properties 时覆盖安装、保留数据；不加 --no-uninstall 跑完会把 App 卸掉。

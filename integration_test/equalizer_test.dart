@@ -1,4 +1,4 @@
-// 均衡器用的 mpv 命令和 _LocalPlayerController 一样：加上滤镜开歌、放着时同标签换掉、再去掉，
+// 均衡器用的 mpv 命令和 PlayerController 一样：加上滤镜开歌、放着时同标签换掉、再去掉，
 // 都不报错、不打断播放。s16 的歌（无损多是）要经过格式转换，正弦波就是 s16。
 // flutter test integration_test/equalizer_test.dart -d windows
 // 也可以传真实歌曲，用分号隔开：--dart-define=EQ_FILES=a.flac;b.mp3
