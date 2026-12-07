@@ -355,14 +355,33 @@ class _QualityButton extends StatefulWidget {
 }
 
 class _QualityButtonState extends State<_QualityButton> {
+  static const _duration = Duration(milliseconds: 260);
+  static const _curve = Curves.easeOutCubic;
+
   final _menu = GlobalKey<GlassDropdownState<Quality?>>();
+
+  /// 切歌时档位列表和实际音质都会先清空，加载期间沿用上一个档位，没降级就不换字
+  Quality? _held;
+
+  /// 只按新内容的尺寸排版，旧内容叠在上面退场，宽度交给外层 AnimatedSize 过渡
+  static Widget _layout(Widget? current, List<Widget> previous) => Stack(
+    alignment: Alignment.centerLeft,
+    clipBehavior: Clip.none,
+    children: [
+      for (final child in previous) Positioned(left: 0, child: child),
+      ?current,
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
     final p = context.watch<PlayerController>();
     final l = AppLocalizations.of(context);
     final options = p.qualityOptions.where((o) => o.available).toList();
-    final shown = shownQuality(p, options);
+    final shown =
+        shownQuality(p, options) ??
+        (p.loading || p.qualitiesLoading ? _held : null);
+    _held = shown;
     final label = shown == null ? l.quality : qualityLabel(l, shown);
     final error = p.qualitiesError;
     final VoidCallback? onTap = p.qualitiesLoading
@@ -397,33 +416,73 @@ class _QualityButtonState extends State<_QualityButton> {
             },
             child: SizedBox(
               height: 20,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: widget.color,
-                      ),
-                    ),
-                  ),
-                  if (p.qualitiesLoading)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 5),
-                      child: SizedBox.square(
-                        dimension: 10,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 1.5,
-                          color: widget.color,
+              child: AnimatedSize(
+                duration: _duration,
+                curve: _curve,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: ClipRect(
+                        child: AnimatedSwitcher(
+                          duration: _duration,
+                          switchInCurve: _curve,
+                          switchOutCurve: _curve,
+                          layoutBuilder: _layout,
+                          // 新字从下面滑上来，旧字往上滑走
+                          transitionBuilder: (child, animation) {
+                            final incoming = child.key == ValueKey(label);
+                            return SlideTransition(
+                              position: Tween(
+                                begin: Offset(0, incoming ? 0.8 : -0.8),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: Text(
+                            label,
+                            key: ValueKey(label),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: widget.color,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                ],
+                    AnimatedSwitcher(
+                      duration: _duration,
+                      switchInCurve: _curve,
+                      switchOutCurve: _curve,
+                      layoutBuilder: _layout,
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(scale: animation, child: child),
+                      ),
+                      child: p.qualitiesLoading
+                          ? Padding(
+                              key: const ValueKey(true),
+                              padding: const EdgeInsets.only(left: 5),
+                              child: SizedBox.square(
+                                dimension: 10,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.5,
+                                  color: widget.color,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
