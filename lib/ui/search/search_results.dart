@@ -21,6 +21,9 @@ class _Results {
   bool loading = false;
   Object? error;
 
+  /// 出错后点了重试、还没出结果；这时继续显示出错插画的重连动画。
+  bool retrying = false;
+
   /// 跟着结果走，切换分类再切回来不会重播入场动画。
   final stagger = EntranceStagger.list();
 
@@ -81,22 +84,19 @@ class _ResultView extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final r = results;
     if (r.length == 0) {
-      if (r.error != null) {
-        return Center(
-          child: TextButton(
-            onPressed: onRetry,
-            child: Text(
-              l.searchFailed(errorText(l, r.error!)),
-              textAlign: TextAlign.center,
-            ),
-          ),
+      if (r.error != null || r.retrying) {
+        return ErrorState(
+          message: r.error == null
+              ? ''
+              : l.searchFailed(errorText(l, r.error!)),
+          onRetry: onRetry,
+          retrying: r.retrying,
         );
       }
-      return Center(
-        child: r.loading || r.page == 0
-            ? const PageLoading()
-            : Text(l.searchNoResults),
-      );
+      if (r.loading || r.page == 0) {
+        return const Center(child: PageLoading());
+      }
+      return const SearchEmptyState();
     }
     final rows = kind == SearchKind.all ? _allRows(context, l, r) : null;
     final count = rows?.length ?? r.length;

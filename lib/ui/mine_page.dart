@@ -1130,7 +1130,7 @@ class _PlaylistGrid extends StatelessWidget {
   }
 }
 
-/// 还没有歌单时的小动画：唱片从封套里探出来转着，音符往上飘。
+/// 还没有歌单时的小动画，只播一次：唱片从封套里滑出来转着停住，音符弹出来。
 class _EmptyPlaylists extends StatefulWidget {
   const _EmptyPlaylists();
 
@@ -1142,17 +1142,19 @@ class _EmptyPlaylistsState extends State<_EmptyPlaylists>
     with SingleTickerProviderStateMixin {
   late final _controller = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 4),
+    duration: const Duration(milliseconds: 2400),
   );
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // 系统关了动画就停在一帧上
+    // 系统关了动画就直接停在最后一帧
     if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = 0.3;
-    } else if (!_controller.isAnimating) {
-      _controller.repeat();
+      _controller.value = 1;
+    } else if (_controller.isDismissed &&
+        // 三个标签页启动时一起建好，没显示的页面计时会空跑；等真正显示了再播
+        TickerMode.valuesOf(context).enabled) {
+      _controller.forward();
     }
   }
 
@@ -1204,6 +1206,18 @@ class _EmptyPlaylistsPainter extends CustomPainter {
 
   static const _turn = 2 * math.pi;
 
+  /// 时间点按 2400ms 的总长换算。
+  static double _at(int ms) => ms / 2400;
+
+  static double _span(double t, int from, int to) =>
+      ((t - _at(from)) / (_at(to) - _at(from))).clamp(0.0, 1.0);
+
+  static double _pop(double t, int from, int to) =>
+      Curves.easeOutBack.transform(_span(t, from, to));
+
+  static double _ease(double t, int from, int to) =>
+      Curves.easeOutCubic.transform(_span(t, from, to));
+
   @override
   void paint(Canvas canvas, Size size) {
     final t = progress.value;
@@ -1212,42 +1226,54 @@ class _EmptyPlaylistsPainter extends CustomPainter {
       width: 76,
       height: 76,
     );
-    // 唱片在封套后面进出一点
+    final sleeveScale = _pop(t, 0, 600);
+    if (sleeveScale <= 0) return;
+    // 唱片从封套后面滑出来，边滑边转，慢慢停住
+    final slide = _ease(t, 450, 1500);
+    final spin = _ease(t, 450, 2000) * _turn * 1.6;
     final disc = Offset(
-      sleeveRect.center.dx + 48 + 6 * math.sin(t * _turn),
+      sleeveRect.center.dx + 48 * slide,
       sleeveRect.center.dy,
     );
     const radius = 34.0;
-    canvas.drawCircle(disc, radius, Paint()..color = const Color(0xFF0A0A0A));
-    // 唱片和底板都是深色，描一圈边才看得出轮廓
-    canvas.drawCircle(
-      disc,
-      radius,
-      Paint()
+    if (slide > 0) {
+      canvas.drawCircle(disc, radius, Paint()..color = const Color(0xFF0A0A0A));
+      // 唱片和底板都是深色，描一圈边才看得出轮廓
+      canvas.drawCircle(
+        disc,
+        radius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = ink.withValues(alpha: 0.16),
+      );
+      final groove = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
-        ..color = ink.withValues(alpha: 0.16),
-    );
-    final groove = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = ink.withValues(alpha: 0.08);
-    for (final r in [30.0, 25.0, 20.0]) {
-      canvas.drawCircle(disc, r, groove);
+        ..strokeWidth = 1
+        ..color = ink.withValues(alpha: 0.08);
+      for (final r in [30.0, 25.0, 20.0]) {
+        canvas.drawCircle(disc, r, groove);
+      }
+      // 纹路是同心圆，转起来看不出，靠两道反光转
+      final sheen = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round
+        ..color = ink.withValues(alpha: 0.22);
+      final sheenRect = Rect.fromCircle(center: disc, radius: 27);
+      for (final start in [0.0, math.pi]) {
+        canvas.drawArc(sheenRect, start + spin, 0.7, false, sheen);
+      }
+      canvas.drawCircle(disc, 11, Paint()..color = KanadeColors.lime);
+      canvas.drawCircle(disc, 2.5, Paint()..color = const Color(0xFF141414));
     }
-    // 纹路是同心圆，转起来看不出，靠两道反光转
-    final sheen = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
-      ..color = ink.withValues(alpha: 0.22);
-    final sheenRect = Rect.fromCircle(center: disc, radius: 27);
-    for (final start in [0.0, math.pi]) {
-      canvas.drawArc(sheenRect, start + t * _turn * 2, 0.7, false, sheen);
-    }
-    canvas.drawCircle(disc, 11, Paint()..color = KanadeColors.lime);
-    canvas.drawCircle(disc, 2.5, Paint()..color = const Color(0xFF141414));
 
+    final pivot = sleeveRect.bottomCenter;
+    canvas
+      ..save()
+      ..translate(pivot.dx, pivot.dy)
+      ..scale(sleeveScale)
+      ..translate(-pivot.dx, -pivot.dy);
     final sleeveShape = RRect.fromRectAndRadius(
       sleeveRect,
       const Radius.circular(12),
@@ -1260,18 +1286,25 @@ class _EmptyPlaylistsPainter extends CustomPainter {
         ..color = ink.withValues(alpha: 0.06),
     );
     _note(canvas, sleeveRect.center, 30, muted.withValues(alpha: 0.5));
+    canvas.restore();
 
-    // 三个音符错开时间从唱片上方飘起、淡出
-    for (var i = 0; i < 3; i++) {
-      final p = (t + i / 3) % 1;
-      final opacity = math.sin(p * math.pi);
-      final origin = disc + Offset(-12 + i * 18, -radius + 2);
-      final drift = Offset(6 * math.sin((p + i) * _turn), -44 * p);
+    // 唱片停稳前弹出两个音符，往上飘一点停住
+    final grey = _pop(t, 1300, 1750);
+    if (grey > 0) {
       _note(
         canvas,
-        origin + drift,
-        14 + i * 2,
-        (i == 1 ? KanadeColors.lime : muted).withValues(alpha: opacity),
+        disc + Offset(-8, -radius - 6 - 14 * _ease(t, 1300, 2100)),
+        16 * grey,
+        muted.withValues(alpha: 0.6),
+      );
+    }
+    final lime = _pop(t, 1500, 1950);
+    if (lime > 0) {
+      _note(
+        canvas,
+        disc + Offset(16, -radius + 2 - 18 * _ease(t, 1500, 2300)),
+        18 * lime,
+        KanadeColors.lime,
       );
     }
   }

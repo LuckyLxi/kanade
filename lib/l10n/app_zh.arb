@@ -14,6 +14,7 @@
   "themeToDark": "切换到深色",
   "themeToLight": "切换到浅色",
   "retry": "重试",
+  "retrying": "正在重试…",
   "loading": "加载中",
   "cancel": "取消",
   "loadFailed": "加载失败：{error}",

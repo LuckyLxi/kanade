@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
+import 'state_illustration.dart';
 
 String formatDuration(Duration d) {
   final m = d.inMinutes;
@@ -236,24 +237,14 @@ class _AsyncViewState<T> extends State<AsyncView<T>> {
       builder: (context, snap) {
         if (snap.hasError) {
           final l = AppLocalizations.of(context);
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  l.loadFailed(errorText(l, snap.error!)),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 12),
-                FilledButton.tonal(
-                  onPressed: () => setState(() {
-                    _future = widget.load();
-                    _since.reset();
-                  }),
-                  child: Text(l.retry),
-                ),
-              ],
-            ),
+          // 重试时 FutureBuilder 留着上次的错误，等待中就是在重试
+          return ErrorState(
+            retrying: snap.connectionState == ConnectionState.waiting,
+            message: l.loadFailed(errorText(l, snap.error!)),
+            onRetry: () => setState(() {
+              _future = widget.load();
+              _since.reset();
+            }),
           );
         }
         if (!snap.hasData) return const PageLoading();

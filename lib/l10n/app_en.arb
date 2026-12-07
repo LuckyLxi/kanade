@@ -14,6 +14,7 @@
   "themeToDark": "Switch to dark",
   "themeToLight": "Switch to light",
   "retry": "Retry",
+  "retrying": "Retrying…",
   "loading": "Loading",
   "cancel": "Cancel",
   "loadFailed": "Failed to load: {error}",

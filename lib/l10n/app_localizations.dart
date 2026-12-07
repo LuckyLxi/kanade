@@ -180,6 +180,12 @@ abstract class AppLocalizations {
   /// **'重试'**
   String get retry;
 
+  /// No description provided for @retrying.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在重试…'**
+  String get retrying;
+
   /// No description provided for @loading.
   ///
   /// In zh, this message translates to:

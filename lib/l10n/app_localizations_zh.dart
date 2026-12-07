@@ -54,6 +54,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get retry => '重试';
 
   @override
+  String get retrying => '正在重试…';
+
+  @override
   String get loading => '加载中';
 
   @override
