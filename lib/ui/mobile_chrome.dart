@@ -378,6 +378,11 @@ class MobileChrome extends StatelessWidget {
       tabWidth: (navWidth - 24) / destinations.length,
       barBorderRadius: GlassDefaults.capsuleRadius,
       indicatorBorderRadius: GlassDefaults.capsuleRadius,
+      // 按住时上下比默认多撑 2px，图标和文字不贴胶囊边
+      indicatorExpansion: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 10,
+      ),
     );
     final brightness = Theme.of(context).brightness;
     // 在 Builder 里读 MediaQuery，外壳不跟着键盘重建
