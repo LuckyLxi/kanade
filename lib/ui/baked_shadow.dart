@@ -10,7 +10,7 @@ import 'package:flutter/widgets.dart';
 ///
 /// Impeller 只有在缩放和上一帧一样时才复用文字阴影。导航栏按下会整体放大，
 /// 选中的标签也会放大，动画的每一帧都要给每个字重新做一遍模糊，光栅线程大半时间花在这上面。
-/// 这里按缩放把阴影画成图：缩放在变时借用缩放最接近的那张，停下来后按准确的缩放画一张，
+/// 这里按缩放把阴影画成图：缩放在变时借用缩放最接近的那张，停下来后按当前缩放（差 0.5% 以内算同一张）画一张，
 /// 所以静止时和直接给文字加阴影画出来的一样。[child] 里的文字本身不要带阴影。
 class BakedTextShadow extends SingleChildRenderObjectWidget {
   const BakedTextShadow({
@@ -74,7 +74,9 @@ class RenderBakedTextShadow extends RenderProxyBox {
         final stable = _lastScales[p] == scale;
         _lastScales[p] = scale;
         final baked = _ShadowCache.instance.lookup(key, scale, exact: stable);
-        if (baked.scale != scale) needsSettle = true;
+        if (_ShadowCache.ratio(baked.scale, scale) > _ShadowCache.sameRatio) {
+          needsSettle = true;
+        }
         final canvas = context.canvas;
         canvas
           ..save()
@@ -272,6 +274,12 @@ class _ShadowCache {
   // 借用别的缩放的阴影时，缩放最多差多少（导航栏按下放大 × 选中项放大不到 1.25）
   static const _maxBorrowRatio = 1.3;
 
+  // 缩放差这么多以内算同一张：导航栏按下的放大每隔几帧才在第四位小数上挪一点，
+  // 按准确缩放算的话每挪一下都要重画，拖动时几乎每帧都在烤阴影
+  static const sameRatio = 1.005;
+
+  static double ratio(double a, double b) => a > b ? a / b : b / a;
+
   final _entries = <_ShadowKey, List<_BakedShadow>>{};
 
   _BakedShadow lookup(_ShadowKey key, double scale, {required bool exact}) {
@@ -281,14 +289,15 @@ class _ShadowCache {
     _BakedShadow? nearest;
     var nearestRatio = double.infinity;
     for (final b in list) {
-      final ratio = b.scale > scale ? b.scale / scale : scale / b.scale;
-      if (ratio < nearestRatio) {
+      final r = ratio(b.scale, scale);
+      if (r < nearestRatio) {
         nearest = b;
-        nearestRatio = ratio;
+        nearestRatio = r;
       }
     }
     if (nearest != null &&
-        (nearestRatio == 1 || (!exact && nearestRatio <= _maxBorrowRatio))) {
+        (nearestRatio <= sameRatio ||
+            (!exact && nearestRatio <= _maxBorrowRatio))) {
       return nearest;
     }
     final baked = key.bake(scale);
