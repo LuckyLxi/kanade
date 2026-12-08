@@ -188,6 +188,7 @@ class _SpaceToggle extends StatelessWidget {
 /// 文案是简体，但语言只有 zh 没写文字码，Windows 排版会先挑繁体/日文字体，
 /// 简体专用字（带、质、发）再回退到别的字体，同一行粗细不一。
 /// 补成 zh-Hans-CN；只写 Hans 不带地区实测没用。
+/// 只在 Windows 上补：Android 带上地区后 ▶ 会回退成彩色 emoji。
 class _SimplifiedScript extends StatelessWidget {
   const _SimplifiedScript({required this.child});
 
@@ -196,7 +197,11 @@ class _SimplifiedScript extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final locale = Localizations.localeOf(context);
-    if (locale.languageCode != 'zh' || locale.scriptCode != null) return child;
+    if (!Platform.isWindows ||
+        locale.languageCode != 'zh' ||
+        locale.scriptCode != null) {
+      return child;
+    }
     return Localizations.override(
       context: context,
       locale: const Locale.fromSubtags(
