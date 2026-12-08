@@ -652,6 +652,8 @@ class CommentTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 _CommentText(
+                  // 回复面板顶上的原评论只留 3 行，给回复腾地方
+                  lines: showReplies ? 6 : 3,
                   TextSpan(
                     style: TextStyle(
                       fontSize: 15,
@@ -695,18 +697,18 @@ class CommentTile extends StatelessWidget {
   }
 }
 
-/// 评论正文：超过 6 行先收起，右下角给一个“展开 / 收起”。
+/// 评论正文：超过 [lines] 行先收起，右下角给一个“展开 / 收起”。
 class _CommentText extends StatefulWidget {
-  const _CommentText(this.span);
+  const _CommentText(this.span, {required this.lines});
 
   final TextSpan span;
+  final int lines;
 
   @override
   State<_CommentText> createState() => _CommentTextState();
 }
 
 class _CommentTextState extends State<_CommentText> {
-  static const _lines = 6;
   bool _expanded = false;
 
   @override
@@ -718,7 +720,7 @@ class _CommentTextState extends State<_CommentText> {
       builder: (context, constraints) {
         final painter = TextPainter(
           text: TextSpan(style: base, children: [widget.span]),
-          maxLines: _lines,
+          maxLines: widget.lines,
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
         )..layout(maxWidth: constraints.maxWidth);
@@ -734,7 +736,7 @@ class _CommentTextState extends State<_CommentText> {
               alignment: Alignment.topCenter,
               child: Text.rich(
                 widget.span,
-                maxLines: _expanded ? null : _lines,
+                maxLines: _expanded ? null : widget.lines,
                 overflow: _expanded ? null : TextOverflow.ellipsis,
               ),
             ),
