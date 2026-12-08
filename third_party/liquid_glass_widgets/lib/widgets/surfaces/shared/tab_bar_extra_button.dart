@@ -52,18 +52,15 @@ class GlassTabBarExtraButton {
     required this.onTap,
     required this.label,
     this.iconColor,
-    this.size = 64,
+    this.size = 62,
     this.placement = GlassExtraButtonPlacement.right,
     this.position = GlassExtraButtonPosition.beforeSearch,
     this.collapseOnSearchFocus = true,
     this.enabled = true,
-    this.transformOffset = Offset.zero,
-    this.transformScale = 1,
-    this.ignorePointer = false,
-    this.glowOpacity,
+    this.selected,
   })  : menuItems = null,
         menuAlignment = null,
-        menuWidth = 200,
+        menuWidth = 250,
         menuHeight = null;
 
   /// Opens a [GlassMenu] pull-down when the extra button is tapped.
@@ -82,17 +79,14 @@ class GlassTabBarExtraButton {
     required List<Widget> this.menuItems,
     required this.label,
     this.iconColor,
-    this.size = 64,
+    this.size = 62,
     this.placement = GlassExtraButtonPlacement.right,
     this.position = GlassExtraButtonPosition.beforeSearch,
     this.collapseOnSearchFocus = true,
     this.enabled = true,
-    this.transformOffset = Offset.zero,
-    this.transformScale = 1,
-    this.ignorePointer = false,
-    this.glowOpacity,
+    this.selected,
     this.menuAlignment,
-    this.menuWidth = 200,
+    this.menuWidth = 250,
     this.menuHeight,
   }) : onTap = _noOp;
 
@@ -110,7 +104,7 @@ class GlassTabBarExtraButton {
 
   /// Width and height of the button.
   ///
-  /// Defaults to 64 to match the default bar height.
+  /// Defaults to 62 to match the default bar height.
   final double size;
 
   /// Where this button is placed in [GlassTabBar.bottom].
@@ -151,17 +145,18 @@ class GlassTabBarExtraButton {
   /// When false, the button does not respond to taps. Defaults to true.
   final bool enabled;
 
-  /// Paint offset applied to the complete glass surface after layout.
-  final Offset transformOffset;
-
-  /// Paint scale applied to the complete glass surface after layout.
-  final double transformScale;
-
-  /// Whether this button should ignore pointer events while still rendering.
-  final bool ignorePointer;
-
-  /// Opacity of the interaction glow. Set to zero to disable it.
-  final double? glowOpacity;
+  /// Optional selection state when this button represents a navigation
+  /// destination (for example a detached Search tab in [GlassTabBar.bottom]).
+  ///
+  /// - `null` (default): Treated as a plain action button (no `selected`
+  ///   semantics trait; the main tab pill keeps its own selection).
+  /// - `false`: Announces `"not selected"` to screen readers while the main
+  ///   tab pill displays its selected tab normally.
+  /// - `true`: Announces `"selected"` to screen readers, applies the bar's
+  ///   `selectedIconColor` (when [iconColor] is `null`), hides the main tab
+  ///   pill's selection indicator, and clears selection semantics on the pill
+  ///   tabs so only this destination is announced as selected.
+  final bool? selected;
 
   /// When non-null, tapping this button opens a [GlassMenu] pull-down.
   ///

@@ -10,8 +10,10 @@
 
 import 'dart:ui';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import '../renderer/fragment_shader_extensions.dart';
+import 'glass_face_optics.dart';
 import 'internal/transform_tracking_repaint_boundary_mixin.dart';
 import 'liquid_glass.dart';
 import 'liquid_glass_render_scope.dart';
@@ -259,20 +261,116 @@ class RenderLiquidGlassBlendGroup extends RenderLiquidGlassGeometry
   }
 
   void _onLinkUpdate() {
-    markGeometryNeedsUpdate();
+    markGeometryNeedsUpdate(force: true);
     markNeedsPaint();
+    _enclosingGlassLayer()?.markNeedsPaint();
   }
 
   void _onShapeTransformChanged(RenderObject renderObject) {
+    // The matte is in this group's space, so a shape that is still where the
+    // matte was built for needs nothing, however far the whole group moved
+    // on screen. Repainting anyway would cost a frame and a matte rebuild
+    // after every layout-only move.
+    if (_shapeAtCachedTransform(renderObject)) return;
     markGeometryNeedsUpdate();
     markNeedsPaint();
+    _enclosingGlassLayer()?.markNeedsPaint();
+  }
+
+  LiquidGlassRenderObject? _cachedGlassLayer;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _cachedGlassLayer = _findEnclosingGlassLayer();
+    layer?.ancestor = _cachedGlassLayer;
+  }
+
+  @override
+  void detach() {
+    _cachedGlassLayer = null;
+    layer?.ancestor = null;
+    super.detach();
+  }
+
+  @override
+  RenderObject? get transformTrackingAncestor => _enclosingGlassLayer();
+
+  /// The glass layer this group paints into, whose space the matte is in.
+  LiquidGlassRenderObject? _enclosingGlassLayer() =>
+      _cachedGlassLayer ?? _findEnclosingGlassLayer();
+
+  LiquidGlassRenderObject? _findEnclosingGlassLayer() {
+    RenderObject? node = parent;
+    while (node != null && node is! LiquidGlassRenderObject) {
+      node = node.parent;
+    }
+    return node as LiquidGlassRenderObject?;
+  }
+
+  bool _shapeMatchesTransform(RenderObject shape, Matrix4? built) {
+    if (built == null || !shape.attached) return false;
+    try {
+      return MatrixUtils.matrixEquals(shape.getTransformTo(this), built);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether [shape] sits in this group exactly where the cached matte was
+  /// built for it. False whenever that can't be told.
+  bool _shapeAtCachedTransform(RenderObject shape) {
+    final cached = geometry;
+    if (cached == null || geometryState != LiquidGlassGeometryState.updated) {
+      return false;
+    }
+    for (final entry in cached.shapes) {
+      if (identical(entry.renderObject, shape)) {
+        return _shapeMatchesTransform(shape, entry.shapeToGeometry);
+      }
+    }
+    return false;
+  }
+
+  @override
+  bool get isGeometryCacheValid {
+    final cached = geometry;
+    if (cached == null) return false;
+    var i = 0;
+    for (final MapEntry(key: renderObject, value: (shape, glassContainsChild))
+        in link.shapeEntries) {
+      if (!renderObject.glassVisible ||
+          !renderObject.attached ||
+          !renderObject.hasSize) {
+        continue;
+      }
+      if (i >= cached.shapes.length) return false;
+      final existing = cached.shapes[i++];
+      if (!identical(existing.renderObject, renderObject) ||
+          existing.shape != shape ||
+          existing.glassContainsChild != glassContainsChild ||
+          !_shapeMatchesTransform(renderObject, existing.shapeToGeometry)) {
+        return false;
+      }
+    }
+    return i == cached.shapes.length;
   }
 
   @override
   void onTransformChanged() {
+    // The layer follows a move of its own (see
+    // RenderLiquidGlassLayer.updateAtComposite). If every shape is still
+    // where the matte was rasterized for it, the whole layer only travelled
+    // together: nothing to repaint and the matte is still right.
+    final layer = _enclosingGlassLayer();
+    if (layer != null && layer.attached && layer.matteMatchesShapeTransforms) {
+      return;
+    }
     markNeedsPaint();
-    renderLink?.notifyTransformChanged(this);
+    layer?.markNeedsPaint();
   }
+
+  double _lastShortestSide = 0.0;
 
   @override
   void updateShaderWithSettings(
@@ -283,20 +381,31 @@ class RenderLiquidGlassBlendGroup extends RenderLiquidGlassGeometry
     // To maintain this exact logical thickness on all screens, we multiply by (DPR / 3.0).
     // This scales the physical rim width so it always occupies the same logical space.
     final scale = devicePixelRatio / 3.0;
+    final effectiveThickness =
+        resolveEffectiveGlassThickness(settings, _lastShortestSide);
 
     geometryShader.setFloatUniforms(initialIndex: 2, (value) {
       value.setFloats([
         settings.effectiveRefractiveIndex,
         settings.effectiveChromaticAberration,
-        settings.effectiveThickness * scale,
+        effectiveThickness * scale,
         blend * devicePixelRatio,
       ]);
     });
-    // uNativeEdge, after the shape array.
+    // uNativeEdge, after the shape array:
+    //   0.0 = classic smooth edge (1.5 * uDpr ramp)
+    //   1.0 = frosted native platter edge
+    //   2.0 = clear native lens edge (wider AA ramp for jelly-scaled indicators)
     geometryShader.setFloatUniforms(
       initialIndex: 8 + LiquidGlassBlendGroup.maxShapesPerLayer * 7,
       (value) => value.setFloat(
-        settings.rimShade > 0 || settings.frost > 0 ? 1.0 : 0.0,
+        settings.frost > 0
+            ? 1.0
+            : ((settings.rimShade > 0 ||
+                    (settings.lensModel == GlassLensModel.paraxial &&
+                        settings.rimLight > 0))
+                ? 2.0
+                : 0.0),
       ),
     );
   }
@@ -309,6 +418,20 @@ class RenderLiquidGlassBlendGroup extends RenderLiquidGlassGeometry
       throw UnsupportedError(
         'Only ${LiquidGlassBlendGroup.maxShapesPerLayer} shapes are supported '
         'at the moment!',
+      );
+    }
+
+    double maxShortest = 0.0;
+    for (final shape in shapes) {
+      final s = shape.shapeBounds.shortestSide;
+      if (s > maxShortest) maxShortest = s;
+    }
+    if (maxShortest != _lastShortestSide) {
+      _lastShortestSide = maxShortest;
+      final scale = devicePixelRatio / 3.0;
+      geometryShader.setFloat(
+        4,
+        resolveEffectiveGlassThickness(settings, _lastShortestSide) * scale,
       );
     }
 
@@ -340,21 +463,20 @@ class RenderLiquidGlassBlendGroup extends RenderLiquidGlassGeometry
     final shapes = <ShapeGeometry>[];
     final cachedShapes = geometry?.shapes ?? [];
 
-    var anyShapeChangedInLayer =
-        cachedShapes.length != link.shapeEntries.length;
+    var anyShapeChangedInLayer = false;
 
     Rect? layerBounds;
 
-    for (final (
-          index,
-          MapEntry(
-            key: renderObject,
-            value: (shape, glassContainsChild),
-          )
-        ) in link.shapeEntries.indexed) {
-      if (!renderObject.attached || !renderObject.hasSize) continue;
+    for (final MapEntry(key: renderObject, value: (shape, glassContainsChild))
+        in link.shapeEntries) {
+      if (!renderObject.glassVisible ||
+          !renderObject.attached ||
+          !renderObject.hasSize) {
+        continue;
+      }
 
       try {
+        final index = shapes.length;
         final shapeData = _computeShapeInfo(
           renderObject,
           shape,
@@ -368,9 +490,9 @@ class RenderLiquidGlassBlendGroup extends RenderLiquidGlassGeometry
         final existingShape =
             cachedShapes.length > index ? cachedShapes[index] : null;
 
-        if (existingShape == null) {
-          anyShapeChangedInLayer = true;
-        } else if (existingShape.shapeBounds != shapeData.shapeBounds ||
+        if (existingShape == null ||
+            !identical(existingShape.renderObject, renderObject) ||
+            existingShape.shapeBounds != shapeData.shapeBounds ||
             existingShape.shape != shapeData.shape) {
           anyShapeChangedInLayer = true;
         }
@@ -380,20 +502,30 @@ class RenderLiquidGlassBlendGroup extends RenderLiquidGlassGeometry
     }
 
     return (
-      // With a rim outline or a frost the geometry pass draws the glass a
-      // physical pixel larger than the shape (uNativeEdge in
-      // liquid_glass_geometry_blended.frag): room for that plus a
-      // transparent border, since the matte's edge texels are what the
-      // shadow blurs and what the render pass clamps to outside the matte.
+      // The geometry pass draws the outer half of the SDF anti-aliasing ramp
+      // (and, under uNativeEdge, a 1px silhouette expansion for the rim
+      // outline / frost) outside shapeBounds: reserve 3 physical pixels for
+      // that band plus a transparent border texel, since the matte's edge
+      // texels are what the shadow blurs and what the render pass clamps to
+      // outside the matte.
       (layerBounds ?? Rect.zero).inflate(
-        blend * .25 +
-            (settings.rimShade > 0 || settings.frost > 0
-                ? 3 / devicePixelRatio
-                : 0),
+        blend * .25 + 3 / devicePixelRatio,
       ),
       shapes,
-      anyShapeChangedInLayer,
+      anyShapeChangedInLayer || shapes.length != cachedShapes.length,
     );
+  }
+
+  @override
+  bool get hasInsideGlassContent {
+    for (final shapeEntry in link.shapeEntries) {
+      if (shapeEntry.key.glassVisible &&
+          shapeEntry.key.attached &&
+          shapeEntry.key.glassContainsChild) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -405,7 +537,8 @@ class RenderLiquidGlassBlendGroup extends RenderLiquidGlassGeometry
   }) {
     for (final shapeEntry in link.shapeEntries) {
       final renderObject = shapeEntry.key;
-      if (!renderObject.attached ||
+      if (!renderObject.glassVisible ||
+          !renderObject.attached ||
           renderObject.glassContainsChild != insideGlass) {
         continue;
       }

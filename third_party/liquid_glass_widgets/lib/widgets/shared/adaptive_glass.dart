@@ -4,14 +4,17 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import '../../constants/glass_defaults.dart';
 import '../../src/renderer/glass_frost_budget.dart';
+import '../../src/renderer/glass_backdrop_group.dart';
 import '../../src/renderer/liquid_glass_renderer.dart';
 import '../../theme/glass_theme.dart';
+import '../../theme/glass_theme_helpers.dart';
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 
 import '../../types/glass_quality.dart';
 import '../../utils/glass_performance_monitor.dart';
 import 'glass_accessibility_scope.dart';
+import 'glass_adaptive_scope.dart';
 import 'glass_isolation_scope.dart';
 import 'lightweight_liquid_glass.dart';
 import 'inherited_liquid_glass.dart';
@@ -211,23 +214,13 @@ class AdaptiveGlass extends StatelessWidget {
     // The content channel fades and blurs the child on the tiers that render
     // it as plain paint. Premium/grouped children flow through [LiquidGlass],
     // which applies the same wrap internally.
-    final content = GlassMaterializeScope.wrapContent(context, child);
-
-    // ---- FULLY DEMATERIALIZED FAST-PATH --------------------------------------
-    // A surface faded to nothing renders nothing, and has to say so before any
-    // tier selection runs. `effectiveBlur` is blur × visibility, so fading a
-    // surface out drives it to zero and would route it into the frosted
-    // fallback below — a renderer with no notion of visibility, which leaves a
-    // solid tinted disc exactly where the glass was supposed to have gone.
     //
-    // Zero opacity rather than the bare child: the premium path wraps content
-    // in `Opacity(settings.visibility)`, so at zero the icon goes with the
-    // glass. Returning the child unwrapped made it pop back into view at the
-    // exact moment the surface finished disappearing.
-    // --------------------------------------------------------------------------
-    if (baseSettings.visibility <= 0.0) {
-      return Opacity(opacity: 0.0, child: content);
-    }
+    // Note: there is intentionally no early `if (visibility <= 0) return Opacity`
+    // branch here — every rendering tier below natively skips painting and
+    // semantics at visibility == 0.0 while keeping the exact same widget tree
+    // mounted across `0.0 ↔ 0.5 ↔ 1.0` so stateful children (e.g. focused
+    // inputs inside GlassDialog.show on frame 0) never remount on frame 1.
+    final content = GlassMaterializeScope.wrapContent(context, child);
 
     // ---- MINIMAL FAST-PATH ---------------------------------------------------
     // GlassQuality.minimal bypasses all custom shaders. Renders via
@@ -243,12 +236,13 @@ class AdaptiveGlass extends StatelessWidget {
     // the "live BackdropFilter path" the canUsePremiumShader comment promises.
     // --------------------------------------------------------------------------
     if (quality == GlassQuality.minimal || platformViewBackdrop) {
+      final minimalSettings = _withoutNativeMaterial(baseSettings);
       return _wrapWithDecorations(
         context,
         baseSettings,
         _FrostedFallback(
           shape: shape,
-          settings: baseSettings,
+          settings: minimalSettings,
           clipBehavior: clipBehavior,
           glowIntensity: glowIntensity,
           isAccessibilityFallback: false,
@@ -302,12 +296,13 @@ class AdaptiveGlass extends StatelessWidget {
     // --------------------------------------------------------------------------
     final accessibilityData = GlassAccessibilityData.of(context);
     if (accessibilityData.reduceTransparency) {
+      final accessibilitySettings = _withoutNativeMaterial(baseSettings);
       return _wrapWithDecorations(
         context,
         baseSettings,
         _FrostedFallback(
           shape: shape,
-          settings: baseSettings,
+          settings: accessibilitySettings,
           clipBehavior: clipBehavior,
           glowIntensity: glowIntensity,
           isAccessibilityFallback: true,
@@ -320,6 +315,16 @@ class AdaptiveGlass extends StatelessWidget {
     // If we are on Skia/Web, we CANNOT use LiquidGlass.withOwnLayer or withOwnLayer
     // because those will fall back to FakeGlass (solid color) inside the renderer.
     // We MUST use our LightweightLiquidGlass to get actual glass effects.
+
+    // If no ancestor LiquidGlassLayer (or AdaptiveLiquidGlassLayer) exists,
+    // grouped rendering is physically impossible (renderLink would be null,
+    // triggering an assertion failure). In that case, automatically fall back
+    // to provisioning its own layer (effectiveUseOwnLayer = true) so the widget
+    // renders safely and seamlessly in premium quality.
+    final hasAncestorLayer = InheritedGeometryRenderLink.of(context) != null;
+    final effectiveUseOwnLayer = useOwnLayer ||
+        GlassIsolationScope.isIsolated(context) ||
+        !hasAncestorLayer;
 
     // platformViewBackdrop forces the live BackdropFilter path even at premium:
     // the premium shader's toImageSync backdrop can't capture a PlatformView, so
@@ -351,16 +356,16 @@ class AdaptiveGlass extends StatelessWidget {
       // Standard; if the caller already knows they're on Standard, their values
       // must be passed through unchanged so tuning sliders take full effect.
       final bool skipNormalization = quality == GlassQuality.standard;
-      final standardSettings =
-          baseSettings.lensModel.index >= GlassLensModel.circularArc.index
-              ? baseSettings
-              : _withoutNativeMaterial(baseSettings);
+      // [LOCAL PATCH]: arc lenses draw rimLight themselves on every path.
+      final standardSettings = _isCircularArc(baseSettings.lensModel)
+          ? baseSettings
+          : _withoutNativeMaterial(baseSettings);
 
       final LiquidGlassSettings normalizedSettings;
       if (skipNormalization) {
         normalizedSettings = standardSettings.copyWith(
           glassColor: standardSettings.glassColor.withValues(
-            alpha: (standardSettings.effectiveGlassColor.a *
+            alpha: (standardSettings.glassColor.a *
                     standardSettings.standardOpacityMultiplier)
                 .clamp(0.0, 1.0),
           ),
@@ -369,49 +374,38 @@ class AdaptiveGlass extends StatelessWidget {
         // Frosting normalization: adapts Premium settings for the 2D shader.
         // Thickness scaled down (2D inner shadows look much thicker than 3D bevels).
         // Light intensity scaled down (2D gradients look brighter than 3D speculars).
+        // Transform raw fields (not effective*) so visibility stays un-baked on
+        // the settings object and fades linearly once in LightweightLiquidGlass.
         normalizedSettings = standardSettings.copyWith(
-          thickness: (standardSettings.effectiveThickness * 0.4)
-              .clamp(0.0, double.infinity),
+          thickness:
+              (standardSettings.thickness * 0.4).clamp(0.0, double.infinity),
           lightIntensity:
-              (standardSettings.effectiveLightIntensity * 0.6).clamp(0.0, 10.0),
+              (standardSettings.lightIntensity * 0.6).clamp(0.0, 10.0),
           glassColor: standardSettings.glassColor.withValues(
-            alpha: (standardSettings.effectiveGlassColor.a *
+            alpha: (standardSettings.glassColor.a *
                     standardSettings.standardOpacityMultiplier)
                 .clamp(0.0, 1.0),
           ),
         );
       }
 
-      // Apply subtle elevation boost to settings (preserves saturation!)
-      final color = normalizedSettings.effectiveGlassColor;
+      // Apply subtle elevation boost to settings (preserves saturation,
+      // visibility, and all native material fields such as fresnelStrength,
+      // edgeAbsorption, and rim).
       final effectiveSettings = shouldElevate
-          ? LiquidGlassSettings(
-              glassColor:
-                  color, // Removed flat +0.2 alpha boost for predictability
-              refractiveIndex: normalizedSettings.refractiveIndex,
-              thickness: normalizedSettings.effectiveThickness,
-              lightAngle: normalizedSettings.lightAngle,
-              lightIntensity: (normalizedSettings.effectiveLightIntensity * 1.2)
-                  .clamp(0.0, 10.0),
-              chromaticAberration: normalizedSettings.chromaticAberration,
-              blur: normalizedSettings.effectiveBlur,
-              visibility: normalizedSettings.visibility,
-              saturation: normalizedSettings.effectiveSaturation,
+          ? normalizedSettings.copyWith(
+              lightIntensity:
+                  (normalizedSettings.lightIntensity * 1.2).clamp(0.0, 10.0),
               ambientStrength:
-                  (normalizedSettings.effectiveAmbientStrength * 0.4)
-                      .clamp(0.0, 1.0),
-              glowIntensity: normalizedSettings.glowIntensity,
-              // Preserve whiten through the elevation rebuild; otherwise the
-              // whitening would silently drop to 0 for grouped/elevated
-              // surfaces such as bars.
-              whitenStrength: normalizedSettings.whitenStrength,
-              whitenGated: normalizedSettings.whitenGated,
-              bodyMode: normalizedSettings.bodyMode,
+                  (normalizedSettings.ambientStrength * 0.4).clamp(0.0, 1.0),
             )
           : normalizedSettings;
 
       // If this is a container (allowElevation=false), we are providing a blur
       // for all our children to use. We update the InheritedLiquidGlass tree.
+      // Visibility fades inside LightweightLiquidGlass (uVisibility uniform +
+      // child-only Opacity) so no ancestor OpacityLayer ever wraps its
+      // BackdropFilterLayer.
       if (!allowElevation) {
         final Widget container = LightweightLiquidGlass(
           shape: shape,
@@ -422,14 +416,12 @@ class AdaptiveGlass extends StatelessWidget {
             settings: effectiveSettings,
             quality: quality,
             isBlurProvidedByAncestor: true,
+            hasExplicitSettings: inherited?.hasExplicitSettings ?? false,
+            hasExplicitQuality: inherited?.hasExplicitQuality ?? false,
             child: content,
           ),
         );
-        return _wrapWithDecorations(
-          context,
-          baseSettings,
-          _fadeLightweight(baseSettings, container),
-        );
+        return _wrapWithDecorations(context, baseSettings, container);
       }
 
       // Elevated widgets use PATH B (no backgroundKey). They composite via
@@ -443,11 +435,7 @@ class AdaptiveGlass extends StatelessWidget {
         child: content,
       );
 
-      return _wrapWithDecorations(
-        context,
-        baseSettings,
-        _fadeLightweight(baseSettings, lightweightWidget),
-      );
+      return _wrapWithDecorations(context, baseSettings, lightweightWidget);
     }
 
     // Impeller + Premium Path: Use the renderer's native path.
@@ -468,9 +456,6 @@ class AdaptiveGlass extends StatelessWidget {
     // De-isolate children of the own-layer so nested glass (e.g. tab
     // items inside a bottom bar) groups with this layer rather than
     // creating additional own-layers (which would cause double-glass).
-    final effectiveUseOwnLayer =
-        useOwnLayer || GlassIsolationScope.isIsolated(context);
-
     if (effectiveUseOwnLayer) {
       // Resolve shadows for the GPU cutout method
       final isDark = GlassTheme.brightnessOf(context) == Brightness.dark;
@@ -510,7 +495,7 @@ class AdaptiveGlass extends StatelessWidget {
 
       // If we bypassed the GPU cutout shadow, apply the standard CSS-style shadow instead
       if (useFallbackShadow &&
-          baseSettings.effectiveShadow.isNotEmpty &&
+          _hasConfiguredShadow(baseSettings) &&
           !isDark &&
           !_FrostedFallback._isFlatEdge(shape)) {
         return _wrapWithLightModeShadow(context, baseSettings, premiumTracker);
@@ -544,20 +529,26 @@ class AdaptiveGlass extends StatelessWidget {
   // Suppressed for flat-edge shapes (borderRadius: 0) like app bars and bottom
   // bars, which span edge-to-edge and don't need individual elevation.
   // ---------------------------------------------------------------------------
+  static bool _hasConfiguredShadow(LiquidGlassSettings settings) =>
+      settings.shadow != null
+          ? settings.shadow!.isNotEmpty
+          : settings.shadowElevation > 0;
+
   Widget _wrapWithLightModeShadow(
       BuildContext context, LiquidGlassSettings baseSettings, Widget glass) {
     final isDark = GlassTheme.brightnessOf(context) == Brightness.dark;
 
-    // Skip shadow in dark mode or for flat-edge shapes (bars, full-width surfaces).
-    if (isDark || _FrostedFallback._isFlatEdge(shape)) {
+    // Skip shadow in dark mode, for flat-edge shapes, or when no shadow is
+    // configured at rest. Checking resting configuration (rather than
+    // effectiveShadow, which is empty at visibility == 0.0) keeps the Stack
+    // mounted across 0.0 ↔ 1.0 so [glass] never remounts on frame 1.
+    if (isDark ||
+        _FrostedFallback._isFlatEdge(shape) ||
+        !_hasConfiguredShadow(baseSettings)) {
       return glass;
     }
 
-    // Resolve the shadow from settings (per-widget or inherited).
     final shadows = baseSettings.effectiveShadow;
-    if (shadows.isEmpty) return glass;
-
-    // Extract border radius from the shape for the shadow decoration.
     final borderRadius = _borderRadiusFromShape(shape);
 
     return Stack(
@@ -568,22 +559,23 @@ class AdaptiveGlass extends StatelessWidget {
         glass,
 
         // 2. The drop shadow (painted on top, but inverse-clipped so it only
-        // appears OUTSIDE the glass). This prevents the glass from blurring its
-        // own shadow, which would otherwise create a dirty dark rim.
-        Positioned.fill(
-          child: IgnorePointer(
-            child: ClipPath(
-              clipBehavior: Clip.antiAlias,
-              clipper: _InverseShapeClipper(shape),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: borderRadius,
-                  boxShadow: shadows,
+        // appears OUTSIDE the glass). Omitted when fully dematerialized
+        // (shadows.isEmpty) without shifting [glass]'s slot in the Stack.
+        if (shadows.isNotEmpty)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipPath(
+                clipBehavior: Clip.antiAlias,
+                clipper: _InverseShapeClipper(shape),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: borderRadius,
+                    boxShadow: shadows,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -616,36 +608,18 @@ class AdaptiveGlass extends StatelessWidget {
   // like the shadow, inserting a Stack between a grouped glass and its shared
   // layer would break metaball morphing.
   // ---------------------------------------------------------------------------
-  /// Composites a lightweight-tier surface at its visibility.
-  ///
-  /// The lightweight shader has no visibility uniform — it renders at full
-  /// strength whatever the settings say — so a surface fading out on this tier
-  /// never actually goes. Compositing the finished result is legal here in a
-  /// way it is not on the premium path: this is an ordinary painted shader,
-  /// not a backdrop pass.
-  ///
-  /// Only while it bites. An [Opacity] left in the tree at full visibility is
-  /// a no-op as a blend, but not as a render object: [LightweightLiquidGlass]
-  /// captures its backdrop through a [RenderRepaintBoundary], and an extra
-  /// object in that subtree changes what gets captured. That cost is what
-  /// reverted the earlier always-on form.
-  static Widget _fadeLightweight(LiquidGlassSettings settings, Widget glass) =>
-      settings.visibility >= 1.0
-          ? glass
-          : Opacity(
-              opacity: settings.visibility.clamp(0.0, 1.0),
-              child: glass,
-            );
-
   Widget _wrapWithBacker(LiquidGlassSettings baseSettings, Widget glass) {
-    final backerColor = baseSettings.effectiveBackerColor;
-    if (backerColor == null || backerColor.a == 0) return glass;
+    final configuredBacker = baseSettings.backerColor;
+    if (configuredBacker == null || configuredBacker.a == 0) return glass;
+    final backerColor = baseSettings.effectiveBackerColor!;
 
     return Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: [
         // 1. The dimming pad — BEHIND the glass, clipped to the glass shape.
+        // Kept in place even at alpha == 0 (ColoredBox skips paint when
+        // alpha == 0) so [glass] keeps its Stack slot across 0.0 ↔ 1.0.
         Positioned.fill(
           child: IgnorePointer(
             child: _ShapeClip(
@@ -745,22 +719,18 @@ class _VibrancyFill extends StatelessWidget {
     );
     final content = GlassMaterializeScope.wrapContent(context, child);
 
-    if (baseSettings.visibility <= 0.0) {
-      return Opacity(opacity: 0.0, child: content);
-    }
-
-    // Apply whitenStrength veil — same ramp as _FrostedFallback so a single
-    // whitenStrength value reads consistently across all rendering tiers.
+    // Apply whitenStrength veil from resting settings — GlassControlledOpacity
+    // below fades the entire vector stack linearly across 0.0 ↔ 1.0 without
+    // t² double-fading, 0.08 floor snapping, or subtree remounts.
     const double kWhitenVeilGain = 1.5;
     final double whiten =
-        baseSettings.effectiveWhitenStrength.clamp(0.0, 1.0).toDouble();
+        baseSettings.whitenStrength.clamp(0.0, 1.0).toDouble();
     final double veil = whiten <= 0.0
         ? 0.0
         : (whiten * kWhitenVeilGain).clamp(0.0, 1.0).toDouble();
     final tint = veil <= 0.0
-        ? baseSettings.effectiveGlassColor
-        : Color.lerp(
-            baseSettings.effectiveGlassColor, const Color(0xFFFFFFFF), veil)!;
+        ? baseSettings.glassColor
+        : Color.lerp(baseSettings.glassColor, const Color(0xFFFFFFFF), veil)!;
 
     // Alpha: lighter ceiling than _FrostedFallback — nested glass is always
     // behind a parent blur surface and must not look like an opaque panel.
@@ -798,7 +768,7 @@ class _VibrancyFill extends StatelessWidget {
                 child: CustomPaint(
                   painter: _SpecularRimPainter(
                     shape: shape,
-                    settings: baseSettings,
+                    settings: settings,
                   ),
                 ),
               ),
@@ -807,12 +777,10 @@ class _VibrancyFill extends StatelessWidget {
       ],
     );
 
-    return baseSettings.visibility >= 1.0
-        ? stack
-        : Opacity(
-            opacity: baseSettings.visibility.clamp(0.0, 1.0),
-            child: stack,
-          );
+    return GlassControlledOpacity(
+      opacity: baseSettings.visibility,
+      child: stack,
+    );
   }
 }
 
@@ -898,7 +866,17 @@ class _FrostedFallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final blur = settings.effectiveBlur.clamp(0.0, 40.0);
+    final double visibility = settings.visibility.clamp(0.0, 1.0);
+    // Over a PlatformView (e.g. iOS UiKitView map/WebView), _FrostedFallback is
+    // the sole blur surface (no refractive shader or frost cloud runs), so
+    // scale the preset's frost sigma by frostOpacity (4.0 pt for ios27Light,
+    // 5.2 pt for ios27Dark, ~11.5 pt for ios26Light) rather than dropping to
+    // the 0.25x GlassFrostBudget floor.
+    final double platformFrostBlur = platformViewBackdrop && settings.frost > 0
+        ? settings.frost * settings.frostOpacity.clamp(0.0, 1.0) * visibility
+        : 0.0;
+    final blur =
+        math.max(settings.effectiveBlur, platformFrostBlur).clamp(0.0, 40.0);
     // Whiten veil: lift the tint toward white by a ramp of
     // [LiquidGlassSettings.whitenStrength], matching the Standard path
     // (lightweight_liquid_glass.dart). This is why minimal-tier controls
@@ -907,29 +885,63 @@ class _FrostedFallback extends StatelessWidget {
     // value reads consistently across tiers. Minimal's tint is already a
     // uniform flat fill, so this lerp is the whole whiten here.
     const double kWhitenVeilGain = 1.5;
-    final double whiten =
-        settings.effectiveWhitenStrength.clamp(0.0, 1.0).toDouble();
+    final double whiten = settings.whitenStrength.clamp(0.0, 1.0).toDouble();
     final double veil = whiten <= 0.0
         ? 0.0
         : (whiten * kWhitenVeilGain).clamp(0.0, 1.0).toDouble();
     final tint = veil <= 0.0
-        ? settings.effectiveGlassColor
-        : Color.lerp(
-            settings.effectiveGlassColor, const Color(0xFFFFFFFF), veil)!;
+        ? settings.glassColor
+        : Color.lerp(settings.glassColor, const Color(0xFFFFFFFF), veil)!;
 
-    final double frostedAlpha = isAccessibilityFallback
-        // Accessibility: boost opacity so content remains legible
-        // even when Reduce Transparency removes blur on older hardware.
-        ? (tint.a * 0.5 + 0.40).clamp(0.40, 0.80)
-        // Minimal (developer choice): honour the specified glass color alpha.
-        // In clear mode (GlassBodyMode.clear), allow exact alpha down to 0.0 without clamping.
-        : settings.bodyMode == GlassBodyMode.clear
-            ? tint.a.clamp(0.0, 1.0)
-            : tint.a.clamp(0.05, 1.0);
-    final frostedColor = tint.withValues(alpha: frostedAlpha);
+    final double? scopeMinimalOpacity = (!isAccessibilityFallback &&
+            !platformViewBackdrop &&
+            settings.bodyMode != GlassBodyMode.clear &&
+            (tint.a > 0.0 || blur > 0.0))
+        ? GlassAdaptiveScopeData.maybeOf(context)?.minimalOpacity
+        : null;
+    final Color effectiveTint;
+    final double rawFrostedAlpha;
+    if (isAccessibilityFallback) {
+      // Accessibility: boost opacity so content remains legible
+      // even when Reduce Transparency removes blur on older hardware.
+      effectiveTint = tint;
+      rawFrostedAlpha = (tint.a * 0.5 + 0.40).clamp(0.40, 0.80);
+    } else if (settings.bodyMode == GlassBodyMode.clear) {
+      // In clear mode (GlassBodyMode.clear), allow exact alpha down to 0.0
+      // without clamping.
+      effectiveTint = tint;
+      rawFrostedAlpha = tint.a.clamp(0.0, 1.0);
+    } else if (scopeMinimalOpacity != null) {
+      // Scope-configured minimal opacity floor (e.g. GlassAdaptiveScopeConfig
+      // .minimalOpacity): applies across all non-clear minimal surfaces,
+      // including widgets with explicit settings, using a brightness-matched
+      // neutral base so dark mode never white-washes.
+      effectiveTint = GlassThemeHelpers.applyMinimalOpacityFloor(
+        tint,
+        isDark: GlassTheme.brightnessOf(context) == Brightness.dark,
+        minAlpha: math.max(0.05, scopeMinimalOpacity),
+      );
+      rawFrostedAlpha = effectiveTint.a.clamp(0.05, 1.0);
+    } else {
+      // Minimal (developer choice): honour the specified glass color alpha.
+      effectiveTint = tint;
+      rawFrostedAlpha = tint.a.clamp(0.05, 1.0);
+    }
+    // Scale post-clamp alpha by visibility so minimal and accessibility floors
+    // (0.05 / 0.40) dissolve smoothly to 0.0 without snapping or t² fading.
+    final frostedColor = effectiveTint.withValues(
+      alpha: (rawFrostedAlpha * visibility).clamp(0.0, 1.0),
+    );
 
     final sat = settings.effectiveSaturation;
-    final bool needsSaturation = (sat - 1.0).abs() > 0.01;
+    // On iOS, Flutter's platform_view_layer_conversion.mm only applies a
+    // BackdropFilter over a UiKitView when `filter->asBlur()` succeeds
+    // (flutter/flutter#138443). Composing a ColorFilter.matrix saturation pass
+    // into the ImageFilter causes iOS to drop the entire blur over maps,
+    // WebViews, and video — so keep a plain ImageFilter.blur whenever
+    // platformViewBackdrop is true.
+    final bool needsSaturation =
+        !platformViewBackdrop && (sat - 1.0).abs() > 0.01;
 
     // ── Layer stack (bottom to top) ─────────────────────────────────────────
     //
@@ -957,18 +969,24 @@ class _FrostedFallback extends StatelessWidget {
         (isAccessibilityFallback || !isInteractive || platformViewBackdrop) &&
             blur > 0;
 
+    final backdropKey = GlassBackdropGroup.keyOf(context);
     Widget body;
     if (useBlur) {
+      // Compose blur + saturation into a single BackdropFilter pass instead of
+      // nesting two separate BackdropFilters (halves full-screen backdrop reads
+      // on Minimal and Reduce Transparency surfaces).
+      final ui.ImageFilter filter = needsSaturation
+          ? ui.ImageFilter.compose(
+              outer: ui.ColorFilter.matrix(_saturationMatrix(sat)),
+              inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+            )
+          : ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur);
       body = BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        backdropGroupKey: backdropKey,
+        filter: filter,
         child: DecoratedBox(
           decoration: BoxDecoration(color: frostedColor),
-          child: needsSaturation
-              ? BackdropFilter(
-                  filter: ui.ColorFilter.matrix(_saturationMatrix(sat)),
-                  child: const SizedBox.expand(),
-                )
-              : const SizedBox.expand(),
+          child: const SizedBox.expand(),
         ),
       );
     } else {
@@ -1022,7 +1040,7 @@ class _FrostedFallback extends StatelessWidget {
                 color: (GlassTheme.brightnessOf(context) == Brightness.dark
                         ? CupertinoColors.white
                         : CupertinoColors.black)
-                    .withValues(alpha: 0.15 * glowIntensity),
+                    .withValues(alpha: 0.15 * glowIntensity * visibility),
               ),
             ),
           ),
@@ -1030,10 +1048,15 @@ class _FrostedFallback extends StatelessWidget {
         // Text and contents MUST be strictly clipped to corner radii.
         // Same ClipRRect-over-ClipPath rationale as the blur body
         // above — see the [_ShapeClip] doc comment.
+        // Opacity wraps only the child (sibling above BackdropFilter, never an
+        // ancestor of BackdropFilterLayer) and stays mounted for stable identity.
         _ShapeClip(
           shape: shape,
           platformViewBackdrop: platformViewBackdrop,
-          child: child,
+          child: GlassControlledOpacity(
+            opacity: visibility,
+            child: child,
+          ),
         ),
 
         // Specular Rim: drawn as a pure native overlay vector perfectly on top.
@@ -1261,27 +1284,39 @@ class _ShapeClip extends StatelessWidget {
   }
 }
 
-/// [settings] for the lightweight shader, which draws neither the iOS 27 frost
-/// nor its rim light ([LiquidGlassSettings.frost],
-/// [LiquidGlassSettings.rimLight]).
+/// [settings] for the lightweight shader, which draws neither the iOS 27 frost,
+/// its rim light, nor its body shade ([LiquidGlassSettings.frost],
+/// [LiquidGlassSettings.rimLight], [LiquidGlassSettings.bodyShade]).
 ///
-/// The iOS 27 presets rely on those for their look and turn the iOS 26
-/// highlight off (`lightIntensity: 0`), so drawn as they are the surface
-/// comes out flat and nearly clear. Here the frost is stood in for by the
-/// regular blur, as [GlassFrostBudget] does for premium without frost, and the
-/// rim light by the iOS 26 highlight at its default strength. Settings
-/// without either term are returned unchanged.
+/// The iOS 27 and iOS 26 presets rely on those for their look and turn the
+/// classic directional highlight down or off (`lightIntensity: 0`), so drawn
+/// as they are the surface comes out flat and nearly clear. Here the frost is
+/// stood in for by the regular blur (as [GlassFrostBudget] does for premium
+/// without frost), the rim light is added to the directional highlight at its
+/// default strength, and the dark-mode body shade is added to
+/// [LiquidGlassSettings.ambientStrength]. Settings without those terms are
+/// returned unchanged.
+bool _isCircularArc(GlassLensModel model) =>
+    model == GlassLensModel.circularArc ||
+    model == GlassLensModel.circularArcWithDepth;
+
 LiquidGlassSettings _withoutNativeMaterial(LiquidGlassSettings settings) {
-  if (settings.frost <= 0 && settings.rimLight <= 0) return settings;
+  if (settings.frost <= 0 &&
+      settings.rimLight <= 0 &&
+      settings.bodyShade <= 0) {
+    return settings;
+  }
   return settings.copyWith(
     blur: math.max(
       settings.blur,
       settings.frost * GlassFrostBudget.blurPerFrost,
     ),
-    lightIntensity: math.max(
-      settings.lightIntensity,
-      const LiquidGlassSettings().lightIntensity *
-          settings.rimLight.clamp(0.0, 1.0),
-    ),
+    lightIntensity: (settings.lightIntensity +
+            const LiquidGlassSettings().lightIntensity *
+                settings.rimLight.clamp(0.0, 1.0))
+        .clamp(0.0, 10.0),
+    ambientStrength:
+        (settings.ambientStrength + settings.bodyShade.clamp(0.0, 1.0))
+            .clamp(0.0, 1.0),
   );
 }

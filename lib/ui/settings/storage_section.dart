@@ -22,7 +22,7 @@ class _StorageSectionState extends State<_StorageSection> {
   int _limitMb = api.getAudioCacheLimitMb();
   int? _audioSize;
   int? _apiSize;
-  final _limitMenu = GlobalKey<GlassDropdownState<int>>();
+  final _limitMenu = GlobalKey<_MenuState<int>>();
 
   @override
   void initState() {
@@ -192,7 +192,7 @@ class _StorageSectionState extends State<_StorageSection> {
         _Item(
           icon: Icons.tune,
           title: l.audioCacheLimit,
-          value: GlassDropdown<int>(
+          value: _Menu<int>(
             key: _limitMenu,
             title: l.audioCacheLimit,
             values: const [..._limits, -1],

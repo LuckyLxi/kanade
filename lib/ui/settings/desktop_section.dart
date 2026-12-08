@@ -10,7 +10,7 @@ class _DesktopSection extends StatefulWidget {
 }
 
 class _DesktopSectionState extends State<_DesktopSection> {
-  final _closeMenu = GlobalKey<GlassDropdownState<CloseAction>>();
+  final _closeMenu = GlobalKey<_MenuState<CloseAction>>();
   final _lyricsMenus = _LyricsMenus();
   var _autostart = false;
 
@@ -102,7 +102,7 @@ class _DesktopSectionState extends State<_DesktopSection> {
         _Item(
           icon: Icons.close_rounded,
           title: l.closeAction,
-          value: GlassDropdown<CloseAction>(
+          value: _Menu<CloseAction>(
             key: _closeMenu,
             title: l.closeAction,
             values: CloseAction.values,
@@ -118,11 +118,7 @@ class _DesktopSectionState extends State<_DesktopSection> {
           title: l.autostart,
           hint: l.autostartHint,
           onTap: () => _setAutostart(!_autostart),
-          trailing: Switch(
-            value: _autostart,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            onChanged: _setAutostart,
-          ),
+          trailing: KanadeSwitch(value: _autostart, onChanged: _setAutostart),
         ),
         ..._lyricsRows(context, l, _lyricsMenus, lyrics),
         _Item(
@@ -130,9 +126,8 @@ class _DesktopSectionState extends State<_DesktopSection> {
           title: l.hotkeys,
           hint: l.hotkeysHint,
           onTap: () => desktop.setHotkeysEnabled(!desktop.hotkeysEnabled),
-          trailing: Switch(
+          trailing: KanadeSwitch(
             value: desktop.hotkeysEnabled,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: desktop.setHotkeysEnabled,
           ),
         ),

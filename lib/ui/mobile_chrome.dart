@@ -372,6 +372,8 @@ class MobileChrome extends StatelessWidget {
       unselectedLabelStyle: labelStyle,
       adaptiveBrightness: false,
       magnification: 1.2,
+      // 上游 ios27 默认 27.5，保持原来的图标大小
+      iconSize: 24,
       horizontalPadding: 12,
       verticalPadding: navPad,
       barHeight: KanadeGlass.navigationControlHeight,

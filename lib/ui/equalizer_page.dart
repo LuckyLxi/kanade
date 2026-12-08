@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/l10n_ext.dart';
 import '../player/player_controller.dart';
+import 'glass.dart';
 import 'widgets.dart';
 
 class EqualizerPage extends StatelessWidget {
@@ -80,10 +81,8 @@ class EqualizerPage extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 12),
-                            Switch(
+                            KanadeSwitch(
                               value: enabled,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
                               onChanged: player.setEqEnabled,
                             ),
                           ],

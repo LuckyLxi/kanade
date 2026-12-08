@@ -162,6 +162,24 @@ abstract final class KanadeGlass {
   );
 }
 
+/// 玻璃开关，开启时轨道用主题主色。
+class KanadeSwitch extends StatelessWidget {
+  const KanadeSwitch({super.key, required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => GlassSwitch(
+    value: value,
+    onChanged: onChanged,
+    activeColor: Theme.of(context).colorScheme.primary,
+    quality: KanadeGlass.navigationQuality,
+    width: 50,
+    height: 28,
+  );
+}
+
 /// 告诉下面的 [TransitionGlass] 还有一段页面转场在跑（标签页之间的滑动）。
 class GlassTransitionScope extends InheritedWidget {
   const GlassTransitionScope({

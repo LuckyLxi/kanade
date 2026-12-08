@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/l10n_ext.dart';
 import '../player/player_controller.dart';
+import 'glass.dart';
 import 'sheet.dart';
 
 const _maxMinutes = 120;
@@ -164,9 +165,8 @@ class _SleepTimerSheetState extends State<_SleepTimerSheet> {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    Switch(
+                    KanadeSwitch(
                       value: player.sleepAfterSong,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       onChanged: player.setSleepAfterSong,
                     ),
                   ],

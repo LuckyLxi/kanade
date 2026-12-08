@@ -101,9 +101,8 @@ class _DownloadSectionState extends State<_DownloadSection> {
             title: l.downloadWifiOnly,
             hint: l.downloadWifiOnlyHint,
             onTap: () => downloads.setWifiOnly(!downloads.wifiOnly),
-            trailing: Switch(
+            trailing: KanadeSwitch(
               value: downloads.wifiOnly,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               onChanged: downloads.setWifiOnly,
             ),
           ),

@@ -1,17 +1,28 @@
+// ignore_for_file: deprecated_member_use_from_same_package
+
 import 'dart:ui';
 import '../../src/renderer/liquid_glass_renderer.dart';
 import '../../types/interaction_notification.dart';
 
 import '../../types/glass_quality.dart';
+import '../../types/glass_style.dart';
 import '../shared/adaptive_glass.dart';
+import '../shared/glass_interaction_silence.dart';
 import '../../theme/glass_theme_helpers.dart';
 import '../../theme/glass_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import '../../src/widgets/overlays/glass_sheet_defaults.dart';
+import '../../src/widgets/overlays/modal_theme_capture.dart';
 import '../../constants/glass_defaults.dart';
 
+export '../shared/glass_interaction_silence.dart';
+
 /// A glass morphism bottom sheet following Apple's iOS 26 design patterns.
+///
+/// > **Deprecated:** use `GlassModalSheet` (`GlassModalSheet.show` with
+/// > `GlassSheetMode.dismissible` or `GlassSheetMode.persistent`) instead.
+/// > `GlassSheet` will be removed in 2.0.0.
 ///
 /// [GlassSheet] provides a modal bottom sheet with liquid glass effect,
 /// drag indicator, and iOS-style dismiss behavior.
@@ -94,6 +105,10 @@ import '../../constants/glass_defaults.dart';
 /// );
 /// ```
 
+@Deprecated(
+  'Use GlassModalSheet (GlassModalSheet.show / GlassSheetMode.dismissible '
+  'or GlassSheetMode.persistent) instead. Will be removed in 2.0.0.',
+)
 class GlassSheet extends StatefulWidget {
   /// Creates a glass sheet widget.
   ///
@@ -105,7 +120,7 @@ class GlassSheet extends StatefulWidget {
     this.quality,
     this.showDragIndicator = true,
     this.dragIndicatorColor,
-    this.topBorderRadius = 32.0,
+    this.topBorderRadius = 38.0,
     this.bottomBorderRadius,
     this.padding,
     this.margin = const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -273,7 +288,8 @@ class GlassSheet extends StatefulWidget {
   /// - [enableDrag]: Whether the sheet can be dragged down to dismiss (default: true)
   /// - [barrierColor]: Color of the modal barrier (defaults to black54)
   /// - [useRootNavigator]: Whether to show the sheet in the root navigator (default: false)
-  /// - [useSafeArea]: Whether to wrap the content in a safe area (default: true)
+  /// - [useSafeArea]: Whether to keep the sheet above the bottom inset
+  ///   (default: true); the top inset always bounds a tall sheet
   ///
   /// Example:
   /// ```dart
@@ -290,7 +306,7 @@ class GlassSheet extends StatefulWidget {
     bool showDragIndicator = true,
     Color? dragIndicatorColor,
     EdgeInsetsGeometry? padding,
-    double topBorderRadius = 32.0,
+    double topBorderRadius = 38.0,
     double? bottomBorderRadius,
     EdgeInsets margin = const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
     bool isScrollable = true,
@@ -311,11 +327,21 @@ class GlassSheet extends StatefulWidget {
     bool useSafeArea = true,
     bool enableSaturationGlow = true,
   }) {
+    final capturedThemes = CapturedModalThemes.forNavigator(
+      context,
+      useRootNavigator: useRootNavigator,
+    );
+    final capturedStyle = GlassThemeHelpers.resolveStyle(context);
+    final effectiveBarrierColor = barrierColor ??
+        (capturedStyle == GlassStyle.classic
+            ? GlassDefaults.barrierColor
+            : const Color(0x24000000));
+
     return showGeneralDialog<T>(
       context: context,
       barrierDismissible: isDismissible,
       barrierLabel: 'Dismiss',
-      barrierColor: barrierColor ?? GlassDefaults.barrierColor,
+      barrierColor: effectiveBarrierColor,
       useRootNavigator: useRootNavigator,
       transitionDuration: const Duration(milliseconds: 350),
       transitionBuilder: (context, animation, secondaryAnimation, child) {
@@ -332,9 +358,12 @@ class GlassSheet extends StatefulWidget {
         );
       },
       pageBuilder: (context, animation, secondaryAnimation) {
-        return SafeArea(
+        Widget dialog = SafeArea(
           bottom: useSafeArea,
-          top: false,
+          // The top inset bounds the sheet's height, so a long sheet stops
+          // below the status bar and its content scrolls. Always on: it is a
+          // limit, not padding, so it never adds space to a short sheet.
+          top: true,
           left: false,
           right: false,
           child: Align(
@@ -362,11 +391,12 @@ class GlassSheet extends StatefulWidget {
                 glowRadius: glowRadius,
                 enableSaturationGlow: enableSaturationGlow,
                 suppressInteractionOnChildren: suppressInteractionOnChildren,
-                child: builder(context),
+                child: Builder(builder: builder),
               ),
             ),
           ),
         );
+        return capturedThemes.wrap(dialog);
       },
     );
   }
@@ -471,6 +501,7 @@ class _GlassSheetState extends State<GlassSheet> with TickerProviderStateMixin {
   }
 
   void _handlePointerDown(PointerDownEvent event) {
+    if (!mounted) return;
     if (_isInteractingWithChild) {
       // Reset flag and ignore this sheet interaction
       _isInteractingWithChild = false;
@@ -487,11 +518,13 @@ class _GlassSheetState extends State<GlassSheet> with TickerProviderStateMixin {
   }
 
   void _handlePointerUp(PointerUpEvent event) {
+    if (!mounted) return;
     _saturationController.reverse();
     _isInteractingWithChild = false;
   }
 
   void _handlePointerCancel(PointerCancelEvent event) {
+    if (!mounted) return;
     _saturationController.reverse();
     _isInteractingWithChild = false;
   }
@@ -509,6 +542,7 @@ class _GlassSheetState extends State<GlassSheet> with TickerProviderStateMixin {
       context,
       explicit: widget.settings,
       fallback: kDefaultSheetSettings,
+      isOverlayPlatter: true,
     );
 
     final effectiveTopRadius = widget.topBorderRadius;
@@ -525,6 +559,7 @@ class _GlassSheetState extends State<GlassSheet> with TickerProviderStateMixin {
       animation: _saturationAnimation,
       builder: (context, child) {
         final t = _saturationAnimation.value;
+        final style = GlassThemeHelpers.resolveStyle(context);
         final currentTopRadius =
             lerpDouble(effectiveTopRadius, effectiveTopRadius * 0.98, t)!;
         final currentBottomRadius =
@@ -535,10 +570,13 @@ class _GlassSheetState extends State<GlassSheet> with TickerProviderStateMixin {
           bottomRadius: currentBottomRadius,
         );
 
-        final pulsedSettings = effectiveSettings.copyWith(
-          lightIntensity: lerpDouble(effectiveSettings.lightIntensity, 0.8, t)!,
-          saturation: lerpDouble(effectiveSettings.saturation, 2.2, t)!,
-        );
+        final pulsedSettings = style == GlassStyle.classic
+            ? effectiveSettings.copyWith(
+                lightIntensity:
+                    lerpDouble(effectiveSettings.lightIntensity, 0.8, t)!,
+                saturation: lerpDouble(effectiveSettings.saturation, 2.2, t)!,
+              )
+            : effectiveSettings;
 
         // The core inner content of the sheet
         Widget innerContent = Column(
@@ -584,7 +622,8 @@ class _GlassSheetState extends State<GlassSheet> with TickerProviderStateMixin {
           child: RepaintBoundary(child: innerContent),
         );
 
-        if (widget.enableInteractionGlow && effectiveSettings.blur > 0.05) {
+        if (widget.enableInteractionGlow &&
+            (effectiveSettings.blur > 0.05 || effectiveSettings.frost > 0.05)) {
           final isDark = GlassTheme.brightnessOf(context) == Brightness.dark;
           result = GlassGlow(
             glowColor: widget.glowColor ??
@@ -651,10 +690,12 @@ class _SheetHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (showIndicator) {
+      final style = GlassThemeHelpers.resolveStyle(context);
+      final topPadding = style == GlassStyle.classic ? 8.0 : 5.0;
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(height: 8),
+          SizedBox(height: topPadding),
           Center(
               child: _GlassDragIndicator(color: color, onDismiss: onDismiss)),
           const SizedBox(height: 8),
@@ -668,8 +709,9 @@ class _SheetHeader extends StatelessWidget {
 /// Drag indicator / grab handle widget for glass sheets.
 ///
 /// A small pill-shaped bar that indicates the sheet can be dragged,
-/// precisely matching iOS 26's `UISheetPresentationController` grabber:
-/// 36×4dp, white at ~35% opacity.
+/// precisely matching iOS 26/27's `UISheetPresentationController` grabber:
+/// 36×5dp (4dp in classic mode), white at ~35% opacity in dark mode or black
+/// at 20% in light mode.
 class _GlassDragIndicator extends StatelessWidget {
   const _GlassDragIndicator({
     this.color,
@@ -682,7 +724,9 @@ class _GlassDragIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = GlassTheme.brightnessOf(context) == Brightness.dark;
-    // iOS 26: white at 35% in dark mode, black at 20% in light mode
+    final style = GlassThemeHelpers.resolveStyle(context);
+    final height = style == GlassStyle.classic ? 4.0 : 5.0;
+    // iOS 26/27: white at 35% in dark mode, black at 20% in light mode
     final defaultColor =
         isDark ? const Color(0x59FFFFFF) : const Color(0x33000000);
 
@@ -694,39 +738,12 @@ class _GlassDragIndicator extends StatelessWidget {
       onTap: onDismiss ?? () => Navigator.maybePop(context),
       child: Container(
         width: 36,
-        height: 4, // iOS 26 spec: 4dp (not 5dp)
+        height: height,
         decoration: BoxDecoration(
           color: color ?? defaultColor,
-          borderRadius: BorderRadius.circular(2),
+          borderRadius: BorderRadius.circular(height / 2),
         ),
       ),
-    );
-  }
-}
-
-/// A universal wrapper that silences [GlassSheet] interactions for its child.
-///
-/// Wrap any interactive widget (buttons, switches, list tiles) in this
-/// to prevent the parent [GlassSheet] from scaling or glowing when the
-/// child is tapped.
-///
-/// Note: [GlassSheet.suppressInteractionOnChildren] must be set to `true`
-/// for this to have any effect.
-class GlassInteractionSilence extends StatelessWidget {
-  /// The widget that should silence the parent sheet.
-  final Widget child;
-
-  /// Creates a [GlassInteractionSilence].
-  const GlassInteractionSilence({super.key, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (event) {
-        InteractionNotification(event).dispatch(context);
-      },
-      behavior: HitTestBehavior.translucent,
-      child: child,
     );
   }
 }

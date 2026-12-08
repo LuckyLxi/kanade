@@ -66,9 +66,8 @@ class _AboutSectionState extends State<_AboutSection> {
           title: l.updatePreview,
           hint: l.updatePreviewHint,
           onTap: () => setState(() => AppUpdate.preview = _preview = !_preview),
-          trailing: Switch(
+          trailing: KanadeSwitch(
             value: _preview,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: (v) => setState(() => AppUpdate.preview = _preview = v),
           ),
         ),
@@ -77,9 +76,8 @@ class _AboutSectionState extends State<_AboutSection> {
           title: l.updateMirror,
           hint: l.updateMirrorHint,
           onTap: () => setState(() => AppUpdate.mirror = _mirror = !_mirror),
-          trailing: Switch(
+          trailing: KanadeSwitch(
             value: _mirror,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: (v) => setState(() => AppUpdate.mirror = _mirror = v),
           ),
         ),

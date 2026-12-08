@@ -621,53 +621,44 @@ class _LoggedInState extends State<_LoggedIn> {
                   height: 36,
                   // 槽和导航栏一样是一块玻璃，滑块用导航栏那颗透镜。
                   // 槽放在旁边而不是包在外面，包在玻璃里的滑块不折射。
-                  // Windows 没有 shader 滤镜，滑块靠这个 scope 截下面的字来折射
-                  child: LiquidGlassScope(
-                    // 截下来的只有字，字之间是透明的，透镜会当成黑色；垫上底色
-                    backdropColor: panelColor,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: GlassContainer(
-                            useOwnLayer: !_blend,
-                            settings: KanadeGlass.navigationSettings(context),
-                            quality: KanadeGlass.navigationQuality,
-                            shape: const LiquidRoundedRectangle(
-                              borderRadius: 18,
-                            ),
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                        GlassSegmentedControl(
-                          height: 36,
-                          useOwnLayer: true,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: GlassContainer(
+                          useOwnLayer: !_blend,
                           settings: KanadeGlass.navigationSettings(context),
                           quality: KanadeGlass.navigationQuality,
-                          backgroundColor: Colors.transparent,
-                          indicatorSettings: KanadeGlass.indicatorSettings,
-                          indicatorColor: scheme.onSurface.withValues(
-                            alpha: 0.1,
-                          ),
-                          selectedTextStyle: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
-                          ),
-                          unselectedTextStyle: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          segments: [
-                            GlassSegment(label: l.playlistsCreated),
-                            GlassSegment(label: l.playlistsCollected),
-                          ],
-                          selectedIndex: _collected ? 1 : 0,
-                          onSegmentSelected: (i) =>
-                              setState(() => _collected = i == 1),
+                          shape: const LiquidRoundedRectangle(borderRadius: 18),
+                          child: const SizedBox.expand(),
                         ),
-                      ],
-                    ),
+                      ),
+                      GlassSegmentedControl(
+                        height: 36,
+                        useOwnLayer: true,
+                        settings: KanadeGlass.navigationSettings(context),
+                        quality: KanadeGlass.navigationQuality,
+                        backgroundColor: Colors.transparent,
+                        indicatorSettings: KanadeGlass.indicatorSettings,
+                        indicatorColor: scheme.onSurface.withValues(alpha: 0.1),
+                        selectedTextStyle: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurface,
+                        ),
+                        unselectedTextStyle: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        segments: [
+                          GlassSegment(label: l.playlistsCreated),
+                          GlassSegment(label: l.playlistsCollected),
+                        ],
+                        selectedIndex: _collected ? 1 : 0,
+                        onSegmentSelected: (i) =>
+                            setState(() => _collected = i == 1),
+                      ),
+                    ],
                   ),
                 ),
               ],

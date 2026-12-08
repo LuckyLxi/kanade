@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/l10n_ext.dart';
 import '../settings/lyric_settings.dart';
+import 'glass.dart';
 import 'sheet.dart';
 
 /// 播放页「更多」里的歌词设置，和设置页里的是同一份。
@@ -12,11 +13,8 @@ Future<void> showLyricOptions(BuildContext context) => showKanadeSheet<void>(
     final l = AppLocalizations.of(sheet);
     final s = sheet.watch<LyricSettings>();
     final scheme = Theme.of(sheet).colorScheme;
-    Widget toggle(bool value, ValueChanged<bool> onChanged) => Switch(
-      value: value,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      onChanged: onChanged,
-    );
+    Widget toggle(bool value, ValueChanged<bool> onChanged) =>
+        KanadeSwitch(value: value, onChanged: onChanged);
     Widget slider({
       required IconData icon,
       required String title,

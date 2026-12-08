@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import '../../src/renderer/liquid_glass_renderer.dart';
 
 import '../../constants/glass_defaults.dart';
 import '../../src/types/glass_interaction_behavior.dart';
+import '../../src/widgets/shared/lens_inner_shadow_painter.dart';
 import '../../types/glass_quality.dart';
+import '../../types/glass_style.dart';
 import '../../utils/draggable_indicator_physics.dart';
 import '../../utils/glass_spring.dart';
 import '../shared/glass_effect.dart';
@@ -119,7 +122,7 @@ class GlassSlider extends StatefulWidget {
     this.inactiveColor,
     this.thumbColor = CupertinoColors.white,
     this.thumbShadow,
-    this.trackHeight = 4.0,
+    this.trackHeight = 6.0,
     this.thumbRadius = 15.0,
     this.settings,
     this.useOwnLayer = false,
@@ -130,6 +133,7 @@ class GlassSlider extends StatefulWidget {
     this.glowRadius = 1.5,
     this.focusNode,
     this.autofocus = false,
+    this.semanticFormatterCallback,
   });
 
   // ===========================================================================
@@ -166,8 +170,26 @@ class GlassSlider extends StatefulWidget {
   /// to discrete values.
   final int? divisions;
 
-  /// Optional label shown above the thumb.
+  /// What screen readers call the slider, such as "Speed".
+  ///
+  /// Without it the slider has no name of its own, as a `UISlider` or a
+  /// SwiftUI `Slider` without a label: VoiceOver reads its value and its
+  /// role ("33%, adjustable"), or the name of a parent that merges it.
   final String? label;
+
+  /// Formats the value a screen reader announces, and the values an
+  /// increment or decrement reaches, as Material's
+  /// `Slider.semanticFormatterCallback` does (for example
+  /// `(v) => '${v.toStringAsFixed(1)}x'` for a speed).
+  ///
+  /// It receives the value in [min]..[max]. If null, the value is announced
+  /// as a percentage of the range.
+  ///
+  /// It runs three times on every build of the slider (the value and the two
+  /// values an adjustment reaches), every frame of a drag included, so keep
+  /// it cheap and pure, as Material's must be in practice: no side effects,
+  /// and the same string for the same value.
+  final String Function(double value)? semanticFormatterCallback;
 
   // ===========================================================================
   // Style Properties
@@ -210,7 +232,7 @@ class GlassSlider extends StatefulWidget {
 
   /// Height of the track.
   ///
-  /// Defaults to 4.0.
+  /// Defaults to 6.0 (matching native iOS 26 & 27 `UISlider`).
   final double trackHeight;
 
   /// Radius of the thumb.
@@ -230,14 +252,13 @@ class GlassSlider extends StatefulWidget {
   /// Defaults to false (grouped mode).
   final bool useOwnLayer;
 
-  /// Rendering quality for the glass effect.
+  /// Rendering quality for the lifted liquid lens during press and drag.
   ///
-  /// Defaults to [GlassQuality.standard], which uses the lightweight fragment
-  /// shader. This works reliably in all contexts, including scrollable lists.
-  ///
-  /// Use [GlassQuality.premium] for full-pipeline shader with texture capture
-  /// and chromatic aberration (Impeller only) in static layouts.
-  /// Defaults to [GlassQuality.standard].
+  /// Defaults to [GlassQuality.premium] on [GlassStyle.ios27] / [GlassStyle.ios26]
+  /// ([GlassStyle.classic] keeps [GlassQuality.standard]), which renders the
+  /// calibrated 3D paraxial liquid lens when the thumb is pressed or dragged and
+  /// mounts zero shader layers at rest. Falls back to [GlassQuality.standard]
+  /// automatically on Skia/Web or when capped by [GlassAdaptiveScope].
   final GlassQuality? quality;
 
   // ── iOS 26 interaction ────────────────────────────────────────────────────
@@ -310,15 +331,16 @@ class _GlassSliderState extends State<GlassSlider>
       duration: const Duration(milliseconds: 150),
     );
 
-    // iOS 26: Thumb "balloons in size" when dragging (1.25x = 25% larger)
+    // iOS 26 & 27 (_UISliderGlassVisualElement): defaultExpansionFactor = 1.55
+    // (37.0 × 24.0 pt resting thumb expands to 57.35 × 37.20 pt when lifted).
     _scaleCurve = CurvedAnimation(
       parent: _scaleController,
       curve: Curves.easeOutBack, // Slight overshoot for organic feel
-      reverseCurve: Curves.easeInBack,
+      reverseCurve: Curves.easeInCubic,
     );
     _scaleAnimation = Tween<double>(
       begin: 1.0,
-      end: 1.35, // More dramatic balloon effect
+      end: 1.55,
     ).animate(_scaleCurve);
 
     // Simple 0→1 hold: fades the white pill out on press-down and
@@ -348,7 +370,14 @@ class _GlassSliderState extends State<GlassSlider>
       ),
       initialValue: 0.0,
     );
+    _thumbListenable = Listenable.merge([
+      _scaleController,
+      _thicknessController,
+      _jellyController,
+    ]);
   }
+
+  late final Listenable _thumbListenable;
 
   @override
   void dispose() {
@@ -365,6 +394,12 @@ class _GlassSliderState extends State<GlassSlider>
   double _normalizedToValue(double normalized) {
     return widget.min + (normalized * (widget.max - widget.min));
   }
+
+  /// The [value] a screen reader announces: the app's format, else the
+  /// percentage of the range ([normalized]).
+  String _semanticValue(double value, double normalized) =>
+      widget.semanticFormatterCallback?.call(value) ??
+      '${(normalized * 100).round()}%';
 
   void _handleDragDown(DragDownDetails details) {
     // Instant visual response on touch down (iOS 26)
@@ -424,8 +459,11 @@ class _GlassSliderState extends State<GlassSlider>
   }
 
   void _handleDragEnd(DragEndDetails details) {
+    // The value the drag last reported, which the slider may not have been
+    // rebuilt with yet: the last move and the lift can arrive in one frame.
+    final endValue = _dragValue ?? widget.value;
     _cleanupDrag();
-    widget.onChangeEnd?.call(widget.value);
+    widget.onChangeEnd?.call(endValue);
   }
 
   void _handleDragCancel() {
@@ -451,6 +489,15 @@ class _GlassSliderState extends State<GlassSlider>
     // (No need to reset; the spring naturally settles to its current target.)
   }
 
+  /// Moves the slider to [newValue] in one step, reporting the start, the
+  /// change and the end, as Flutter's Slider does for a screen-reader or
+  /// keyboard adjustment.
+  void _adjustTo(double newValue) {
+    widget.onChangeStart?.call(widget.value);
+    widget.onChanged?.call(newValue);
+    widget.onChangeEnd?.call(newValue);
+  }
+
   // Cache effectiveQuality at state level to make it accessible in _buildThumbGlass
   GlassQuality? _effectiveQuality;
 
@@ -460,6 +507,7 @@ class _GlassSliderState extends State<GlassSlider>
     _effectiveQuality = GlassThemeHelpers.resolveQuality(
       context,
       widgetQuality: widget.quality,
+      fallback: GlassThemeHelpers.nativeStyleQuality(context),
     );
 
     final effectiveValue = _dragValue ?? widget.value;
@@ -467,17 +515,17 @@ class _GlassSliderState extends State<GlassSlider>
         ((effectiveValue - widget.min) / (widget.max - widget.min))
             .clamp(0.0, 1.0);
 
+    final isDisabled = widget.onChanged == null;
+
     // Performance: Cache color calculations - these allocate on every build
     final brightness = GlassTheme.brightnessOf(context);
     final isDark = brightness == Brightness.dark;
-    final activeColor = widget.activeColor ??
-        (brightness == Brightness.light
-            ? CupertinoColors.black.withValues(alpha: 0.8)
-            : CupertinoColors.white.withValues(alpha: 0.8));
+    final activeColor =
+        widget.activeColor ?? CupertinoColors.systemBlue.resolveFrom(context);
     final inactiveColor = widget.inactiveColor ??
         (brightness == Brightness.light
-            ? CupertinoColors.black.withValues(alpha: 0.2)
-            : CupertinoColors.white.withValues(alpha: 0.2));
+            ? CupertinoColors.black.withValues(alpha: 0.10)
+            : CupertinoColors.white.withValues(alpha: 0.10));
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -500,156 +548,167 @@ class _GlassSliderState extends State<GlassSlider>
                 .clamp(0.0, 1.0);
 
         final thumbHeight = widget.thumbRadius * 1.6;
+        final thumbWidth = thumbHeight * (37.0 / 24.0);
 
         return GlassFocusRegion(
           enabled: widget.onChanged != null,
           focusNode: widget.focusNode,
           autofocus: widget.autofocus,
-          semanticLabel: widget.label ?? 'Slider',
+          semanticLabel: widget.label,
           isSlider: true,
-          semanticValue: '${(normalizedValue * 100).round()}%',
-          semanticIncreasedValue: '${(normalizedIncreased * 100).round()}%',
-          semanticDecreasedValue: '${(normalizedDecreased * 100).round()}%',
-          semanticOnIncrease: widget.onChanged != null
-              ? () {
-                  widget.onChanged!(increasedValue);
-                }
-              : null,
-          semanticOnDecrease: widget.onChanged != null
-              ? () {
-                  widget.onChanged!(decreasedValue);
-                }
-              : null,
+          semanticValue: _semanticValue(effectiveValue, normalizedValue),
+          semanticIncreasedValue:
+              _semanticValue(increasedValue, normalizedIncreased),
+          semanticDecreasedValue:
+              _semanticValue(decreasedValue, normalizedDecreased),
+          semanticOnIncrease:
+              widget.onChanged != null ? () => _adjustTo(increasedValue) : null,
+          semanticOnDecrease:
+              widget.onChanged != null ? () => _adjustTo(decreasedValue) : null,
           shape: const StadiumBorder(),
           isFocusedNotifier: _isFocused,
           isHoveredNotifier: _isHovered,
           // Sliders are adjusted with arrow keys, Space/Enter don't activate them natively
           onKeyboardActivate: null,
+          // One step per arrow key, reported as one adjustment.
+          onKeyboardIncrease:
+              widget.onChanged != null ? () => _adjustTo(increasedValue) : null,
+          onKeyboardDecrease:
+              widget.onChanged != null ? () => _adjustTo(decreasedValue) : null,
           child: RepaintBoundary(
-            child: GestureDetector(
-              onHorizontalDragDown: _handleDragDown,
-              onHorizontalDragStart: _handleDragStart,
-              onHorizontalDragUpdate: (details) =>
-                  _handleDragUpdate(details, constraints),
-              onHorizontalDragEnd: _handleDragEnd,
-              onHorizontalDragCancel: _handleDragCancel,
-              child: SizedBox(
-                height: widget.thumbRadius * 2 + 16,
-                width: constraints.maxWidth,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    // Track (centered vertically)
-                    Positioned.fill(
-                      child: Center(
-                        child: SizedBox(
-                          height: widget.trackHeight,
-                          child: Stack(
-                            children: [
-                              // Full inactive track (iOS 26 style)
-                              // Plain semi-transparent bar — no rim, no shader.
-                              // Matches the real iOS 26 slider exactly.
-                              Positioned.fill(
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: inactiveColor,
-                                    borderRadius: BorderRadius.circular(
-                                      widget.trackHeight / 2,
-                                    ),
-                                  ),
-                                ),
-                              ),
-
-                              // Active track
-                              if (normalizedValue > 0)
-                                Positioned(
-                                  left: isRtl
-                                      ? constraints.maxWidth *
-                                          (1 - normalizedValue)
-                                      : 0,
-                                  right: isRtl
-                                      ? 0
-                                      : constraints.maxWidth *
-                                          (1 - normalizedValue),
-                                  top: 0,
-                                  bottom: 0,
+            child: Opacity(
+              opacity: isDisabled ? 0.5 : 1.0,
+              child: RawGestureDetector(
+                gestures: isDisabled
+                    ? const <Type, GestureRecognizerFactory>{}
+                    : <Type, GestureRecognizerFactory>{
+                        HorizontalDragGestureRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                                HorizontalDragGestureRecognizer>(
+                          () =>
+                              HorizontalDragGestureRecognizer(debugOwner: this),
+                          (HorizontalDragGestureRecognizer instance) {
+                            instance
+                              ..gestureSettings =
+                                  const DeviceGestureSettings(touchSlop: 4.0)
+                              ..onDown = _handleDragDown
+                              ..onStart = _handleDragStart
+                              ..onUpdate = (details) {
+                                _handleDragUpdate(details, constraints);
+                              }
+                              ..onEnd = _handleDragEnd
+                              ..onCancel = _handleDragCancel;
+                          },
+                        ),
+                      },
+                child: SizedBox(
+                  height: widget.thumbRadius * 2 + 16,
+                  width: constraints.maxWidth,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      // Track (centered vertically)
+                      Positioned.fill(
+                        child: Center(
+                          child: SizedBox(
+                            height: widget.trackHeight,
+                            child: Stack(
+                              children: [
+                                // Full inactive track (iOS 26 & 27 style)
+                                Positioned.fill(
                                   child: Container(
                                     decoration: BoxDecoration(
-                                      color: activeColor,
-                                      borderRadius: BorderRadius.horizontal(
-                                        left: isRtl
-                                            ? (normalizedValue >= 1.0
-                                                ? Radius.circular(
-                                                    widget.trackHeight / 2)
-                                                : Radius.zero)
-                                            : Radius.circular(
-                                                widget.trackHeight / 2),
-                                        right: isRtl
-                                            ? Radius.circular(
-                                                widget.trackHeight / 2)
-                                            : (normalizedValue >= 1.0
-                                                ? Radius.circular(
-                                                    widget.trackHeight / 2)
-                                                : Radius.zero),
+                                      color: inactiveColor,
+                                      borderRadius: BorderRadius.circular(
+                                        widget.trackHeight / 2,
                                       ),
                                     ),
                                   ),
                                 ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
 
-                    // Thumb (iOS 26: premium hardware aligned + jelly physics)
-                    AnimatedBuilder(
-                      animation: Listenable.merge([
-                        _scaleController,
-                        _thicknessController,
-                        _jellyController,
-                      ]),
-                      builder: (context, child) {
-                        final scale = _scaleAnimation.value;
-
-                        // Calculate actual thumb size after scaling for centering
-                        final scaledThumbHeight = thumbHeight * scale;
-                        // Adjust top position to keep thumb centered as it grows
-                        final topPosition =
-                            (widget.thumbRadius * 2 + 16 - scaledThumbHeight) /
-                                2;
-
-                        // Spring-based jelly: velocity from the spring controller
-                        // produces smooth squash/stretch with natural deceleration
-                        // and elastic bounce-back — matching tab bar/bottom bar.
-                        final jellyVelocity = _jellyController.velocity;
-                        final jellyTransform =
-                            DraggableIndicatorPhysics.buildJellyTransform(
-                          velocity: Offset(jellyVelocity, 0),
-                          maxDistortion: 0.6,
-                          // Slider spring tracks 0→1 normalised position,
-                          // producing velocities of ~1-3 units/sec (vs tab bar's
-                          // 10-20+). Scale down so these smaller velocities
-                          // produce visible squash/stretch.
-                          velocityScale: 2,
-                        );
-
-                        return Positioned(
-                          left: thumbPosition - widget.thumbRadius,
-                          top: topPosition,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: jellyTransform,
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                _buildThumbGlass(scale, isDark),
+                                // Active track (terminates at thumbPosition with
+                                // rounded cap r = trackHeight / 2, matching native
+                                // _UISliderGlassVisualElement when seen through the
+                                // clear lifted lens).
+                                if (normalizedValue > 0)
+                                  Positioned(
+                                    left: isRtl
+                                        ? (normalizedValue >= 1.0
+                                            ? 0.0
+                                            : thumbPosition)
+                                        : 0.0,
+                                    right: isRtl
+                                        ? 0.0
+                                        : (normalizedValue >= 1.0
+                                            ? 0.0
+                                            : (constraints.maxWidth -
+                                                thumbPosition)),
+                                    top: 0,
+                                    bottom: 0,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: activeColor,
+                                        borderRadius: BorderRadius.circular(
+                                          widget.trackHeight / 2,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
-                        );
-                      },
-                    ),
-                  ],
+                        ),
+                      ),
+
+                      // Thumb (iOS 26 & 27: symmetric 1.55x expansion around thumbPosition)
+                      AnimatedBuilder(
+                        animation: _thumbListenable,
+                        builder: (context, child) {
+                          final scale = _scaleAnimation.value;
+
+                          // Calculate actual thumb size after scaling for symmetric centering
+                          final scaledThumbWidth = thumbWidth * scale;
+                          final scaledThumbHeight = thumbHeight * scale;
+                          final leftPosition =
+                              thumbPosition - (scaledThumbWidth / 2);
+                          final topPosition = (widget.thumbRadius * 2 +
+                                  16 -
+                                  scaledThumbHeight) /
+                              2;
+
+                          // Spring-based jelly: velocity from the spring controller
+                          // produces smooth squash/stretch with natural deceleration
+                          // and elastic bounce-back — matching tab bar/bottom bar.
+                          final jellyVelocity = _jellyController.velocity;
+                          final jellyTransform =
+                              DraggableIndicatorPhysics.buildJellyTransform(
+                            velocity: Offset(jellyVelocity, 0),
+                            maxDistortion: 0.6,
+                            // Slider spring tracks 0→1 normalised position,
+                            // producing velocities of ~1-3 units/sec (vs tab bar's
+                            // 10-20+). Scale down so these smaller velocities
+                            // produce visible squash/stretch.
+                            velocityScale: 2,
+                          );
+
+                          return Positioned(
+                            left: leftPosition,
+                            top: topPosition,
+                            child: Transform(
+                              alignment: Alignment.center,
+                              transform: jellyTransform,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  _buildThumbGlass(scale, isDark),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -660,8 +719,8 @@ class _GlassSliderState extends State<GlassSlider>
   }
 
   Widget _buildThumbGlass(double scale, bool isDark) {
-    final thumbWidth = widget.thumbRadius * 2.6;
     final thumbHeight = widget.thumbRadius * 1.6;
+    final thumbWidth = thumbHeight * (37.0 / 24.0);
     final borderRadius = thumbHeight / 2;
 
     // Calculate transition value (0 = at rest, 1 = fully dragging)
@@ -682,17 +741,17 @@ class _GlassSliderState extends State<GlassSlider>
     // Using Opacity widget (not color alpha) is critical for Impeller: it
     // properly removes the child from the compositing tree, allowing the
     // native LiquidGlass refraction to show through when the material fades.
-    final materialOpacity = (1.0 - transition * 1.2).clamp(0.0, 1.0);
+    final materialOpacity = (1.0 - transition * 1.35).clamp(0.0, 1.0);
     final thumbShadow = widget.thumbShadow ?? _defaultThumbShadow;
     final shadowOpacity = (1.0 - transition) * materialOpacity;
     final materialContent = Opacity(
       opacity: materialOpacity,
       child: Container(
-        width: thumbWidth,
-        height: thumbHeight,
+        width: totalWidth,
+        height: totalHeight,
         decoration: BoxDecoration(
           color: widget.thumbColor.withValues(alpha: 1.0),
-          borderRadius: BorderRadius.circular(borderRadius),
+          borderRadius: BorderRadius.circular(totalHeight / 2),
         ),
       ),
     );
@@ -701,6 +760,49 @@ class _GlassSliderState extends State<GlassSlider>
     final thumbShape = LiquidRoundedRectangle(
       borderRadius: totalHeight / 2,
     );
+
+    final theme = GlassTheme.maybeOf(context)?.data;
+    final style = theme?.style ?? GlassStyle.ios27;
+    final thumbTint = isDark
+        ? const Color.from(alpha: 0.08, red: 1, green: 1, blue: 1)
+        : const Color.from(alpha: 0.12, red: 0.88, green: 0.88, blue: 0.90);
+    final eraBase = switch (style) {
+      GlassStyle.classic => LiquidGlassSettings(
+          glassColor: thumbTint,
+          refractiveIndex: isDark ? 1.3 : 1.4,
+          thickness: isDark ? 13 : 17,
+          lightIntensity: isStdPath
+              ? 0.0
+              : 1.8, // no specular on synthetic path; premium unchanged
+          blur: 0,
+          lightAngle: GlassDefaults.lightAngle,
+        ),
+      GlassStyle.ios26 => LiquidGlassSettings.ios26Indicator.copyWith(
+          refractiveIndex: 1.07,
+          rimShade: 1.0,
+          rimShadeEnds: 0.56,
+          rimLight: 1.0,
+        ),
+      GlassStyle.ios27 => LiquidGlassSettings.ios27Indicator.copyWith(
+          refractiveIndex: 1.07,
+        ),
+    };
+    final themedThumbSettings =
+        theme?.indicatorSettingsFor(context)?.applyTo(eraBase) ?? eraBase;
+    final rawThumbSettings = widget.settings ?? themedThumbSettings;
+    final hasNativeRim =
+        rawThumbSettings.rimLight > 0 || rawThumbSettings.rimShade > 0;
+    final resolvedThumbSettings = rawThumbSettings.copyWith(
+      blur: 0,
+      frost: 0,
+      glassColor: isStdPath &&
+              rawThumbSettings.glassColor.a == 0 &&
+              (isDark || !hasNativeRim)
+          ? thumbTint
+          : null,
+    );
+    final useIos27Lens =
+        resolvedThumbSettings.lensModel == GlassLensModel.paraxial;
 
     // CRITICAL: Outer SizedBox with dynamic size ensures proper premium rendering
     return SizedBox(
@@ -736,21 +838,7 @@ class _GlassSliderState extends State<GlassSlider>
             ),
           GlassEffect(
             shape: thumbShape,
-            // Light mode: clear refractive glass with thicker body — visibility comes
-            // from optical distortion and edge highlights.
-            settings: LiquidGlassSettings(
-              glassColor: isDark
-                  ? const Color.from(alpha: 0.08, red: 1, green: 1, blue: 1)
-                  : const Color.from(
-                      alpha: 0.12, red: 0.88, green: 0.88, blue: 0.90),
-              refractiveIndex: isDark ? 1.3 : 1.4,
-              thickness: isDark ? 13 : 17,
-              lightIntensity: isStdPath
-                  ? 0.0
-                  : 1.8, // no specular on synthetic path; premium unchanged
-              blur: 0,
-              lightAngle: GlassDefaults.lightAngle,
-            ),
+            settings: resolvedThumbSettings,
             rimThickness: isStdPath
                 ? (isDark ? 0.5 : 0.7)
                 : 0.5, // slightly thicker rim in light mode
@@ -758,7 +846,7 @@ class _GlassSliderState extends State<GlassSlider>
                 ? (isDark ? 0.08 : 0.15)
                 : 0.1, // stronger ambient ring in light mode
             baseAlphaMultiplier: isStdPath
-                ? (isDark ? 0.08 : 0.12)
+                ? (isDark ? 0.0 : 0.04)
                 : 0.08, // near-clear body — refraction provides visibility
             edgeAlphaMultiplier: isStdPath
                 ? (isDark ? 0.15 : 0.28)
@@ -779,13 +867,22 @@ class _GlassSliderState extends State<GlassSlider>
                   // Physical material content (centered, original size)
                   materialContent,
 
-                  // Glowing element — only when interactionBehavior includes glow.
-                  if (transition > 0.05 && widget.interactionBehavior.hasGlow)
+                  // Glowing element — only when interactionBehavior includes glow
+                  // and the resolved glow color is non-transparent (skipping
+                  // iOS 27's default 0x00000000 glow avoids a saveLayer + 4 Tickers).
+                  if (transition > 0.05 &&
+                      widget.interactionBehavior.hasGlow &&
+                      (widget.glowColor ??
+                                  (useIos27Lens
+                                      ? const Color(0x00000000)
+                                      : const Color(0x1FFFFFFF)))
+                              .a >
+                          0.0)
                     Opacity(
                       opacity: transition,
                       child: GlassGlow(
-                        glowColor:
-                            widget.glowColor ?? Color(0x1FFFFFFF), // white ~12%
+                        glowColor: widget.glowColor ??
+                            const Color(0x1FFFFFFF), // white ~12%
                         glowRadius: widget.glowRadius,
                         child: SizedBox(
                           width: thumbWidth,
@@ -797,6 +894,20 @@ class _GlassSliderState extends State<GlassSlider>
               ),
             ),
           ),
+          if (transition > 0.05)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: LensInnerShadowPainter(
+                    borderRadius: totalHeight / 2,
+                    opacity: transition,
+                    shadowOpacity: resolvedThumbSettings.rimShade > 0.0
+                        ? LensInnerShadowPainter.defaultShadowOpacity
+                        : LensInnerShadowPainter.classicShadowOpacity,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

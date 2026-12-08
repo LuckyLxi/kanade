@@ -17,8 +17,10 @@ import '../renderer/glass_materialize_scope.dart';
 import 'internal/transform_tracking_repaint_boundary_mixin.dart';
 import 'liquid_glass_blend_group.dart';
 import 'liquid_glass_layer.dart';
+import 'liquid_glass_render_scope.dart';
 import 'liquid_glass_settings.dart';
 import 'liquid_shape.dart';
+import 'render_liquid_glass_geometry.dart';
 
 /// A liquid glass shape.
 ///
@@ -191,7 +193,18 @@ class LiquidGlass extends StatelessWidget {
   }
 
   Widget _buildContent(BuildContext context, [GlassGroupLink? blendGroupLink]) {
-    final settings = LiquidGlassSettings.of(context);
+    final renderScope = LiquidGlassRenderScope.of(context);
+    final nearestMaterialize = GlassMaterializeScope.maybeOf(context);
+    final settings = !identical(
+              nearestMaterialize,
+              renderScope.appliedMaterializeScope,
+            ) &&
+            nearestMaterialize != null
+        ? GlassMaterializeScope.resolveSettings(
+            context,
+            renderScope.rawSettings,
+          )
+        : renderScope.settings;
 
     if (!ImageFilter.isShaderFilterSupported) {
       // No Impeller — render child without glass effect.
@@ -199,10 +212,19 @@ class LiquidGlass extends StatelessWidget {
       return child;
     }
 
+    // Shapes inside a shared LiquidGlassLayer (such as a menu trigger pill
+    // inside GlassTabBar.minimizable) dematerialize individually via an inner
+    // GlassMaterializeScope while sibling shapes in the same layer stay
+    // visible. Marking glassVisible false omits this shape from uShapeData[]
+    // while keeping its slot order and layout intact for the closing morph.
+    final isGlassVisible =
+        ownLayerConfig != null || settings.visibility > 0.001;
+
     return _RawLiquidGlass(
       blendGroupLink: blendGroupLink ?? LiquidGlassBlendGroup.of(context),
       shape: shape,
       glassContainsChild: glassContainsChild,
+      glassVisible: isGlassVisible,
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: shape),
         clipBehavior: clipBehavior,
@@ -228,6 +250,7 @@ class _RawLiquidGlass extends SingleChildRenderObjectWidget {
     required this.shape,
     required this.glassContainsChild,
     required this.blendGroupLink,
+    required this.glassVisible,
   });
 
   final LiquidShape shape;
@@ -236,12 +259,15 @@ class _RawLiquidGlass extends SingleChildRenderObjectWidget {
 
   final GlassGroupLink? blendGroupLink;
 
+  final bool glassVisible;
+
   @override
   RenderObject createRenderObject(BuildContext context) {
     return RenderLiquidGlass(
       shape: shape,
       glassContainsChild: glassContainsChild,
       blendGroupLink: blendGroupLink,
+      glassVisible: glassVisible,
     );
   }
 
@@ -253,7 +279,8 @@ class _RawLiquidGlass extends SingleChildRenderObjectWidget {
     renderObject
       ..shape = shape
       ..glassContainsChild = glassContainsChild
-      ..blendGroupLink = blendGroupLink;
+      ..blendGroupLink = blendGroupLink
+      ..glassVisible = glassVisible;
   }
 }
 
@@ -263,7 +290,9 @@ class RenderLiquidGlass extends RenderProxyBox
     required LiquidShape shape,
     required bool glassContainsChild,
     required GlassGroupLink? blendGroupLink,
+    bool glassVisible = true,
   })  : _shape = shape,
+        _glassVisible = glassVisible,
         _glassContainsChild = glassContainsChild,
         _blendGroupLink = blendGroupLink;
 
@@ -272,6 +301,7 @@ class RenderLiquidGlass extends RenderProxyBox
   set shape(LiquidShape value) {
     if (_shape == value) return;
     _shape = value;
+    _cachedShapePath = null;
     markNeedsPaint();
     _updateBlendGroupLink();
   }
@@ -284,6 +314,16 @@ class RenderLiquidGlass extends RenderProxyBox
     _updateBlendGroupLink();
   }
 
+  bool _glassVisible;
+  bool get glassVisible => _glassVisible;
+  set glassVisible(bool value) {
+    if (_glassVisible == value) return;
+    _glassVisible = value;
+    if (!value) transformLayerHandle.layer = null;
+    if (attached) _updateBlendGroupLink();
+    markNeedsPaint();
+  }
+
   GlassGroupLink? _blendGroupLink;
   set blendGroupLink(GlassGroupLink? value) {
     if (_blendGroupLink == value) return;
@@ -293,16 +333,33 @@ class RenderLiquidGlass extends RenderProxyBox
   }
 
   final transformLayerHandle = LayerHandle<TransformLayer>();
+  RenderLiquidGlassGeometry? _cachedBlendGroup;
+
+  RenderLiquidGlassGeometry? _findEnclosingBlendGroup() {
+    RenderObject? node = parent;
+    while (node != null && node is! RenderLiquidGlassGeometry) {
+      node = node.parent;
+    }
+    return node as RenderLiquidGlassGeometry?;
+  }
+
+  @override
+  RenderObject? get transformTrackingAncestor =>
+      _cachedBlendGroup ?? _findEnclosingBlendGroup();
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
+    _cachedBlendGroup = _findEnclosingBlendGroup();
+    layer?.ancestor = _cachedBlendGroup;
     _registerWithLink();
   }
 
   @override
   void detach() {
     _unregisterFromParentLayer();
+    _cachedBlendGroup = null;
+    layer?.ancestor = null;
     transformLayerHandle.layer = null;
     super.detach();
   }
@@ -329,14 +386,22 @@ class RenderLiquidGlass extends RenderProxyBox
     );
   }
 
-  late Path _lastPath;
+  Size? _lastLayoutSize;
+  LiquidShape? _lastLayoutShape;
+  Path? _cachedShapePath;
 
   @override
   void performLayout() {
     super.performLayout();
-    // Notify parent layer when our layout changes
-    _lastPath = shape.getOuterPath(Offset.zero & size);
-    _blendGroupLink?.notifyShapeLayoutChanged(this);
+    // Only invalidate the cached outer Path and notify the blend group when
+    // size or shape actually changed; no-op relayouts at identical size/shape
+    // must not force a synchronous SDF geometry matte rebuild.
+    if (_lastLayoutSize != size || _lastLayoutShape != shape) {
+      _lastLayoutSize = size;
+      _lastLayoutShape = shape;
+      _cachedShapePath = null;
+      _blendGroupLink?.notifyShapeLayoutChanged(this);
+    }
   }
 
   @override
@@ -347,6 +412,13 @@ class RenderLiquidGlass extends RenderProxyBox
   @override
   // ignore: must_call_super
   void paint(PaintingContext context, Offset offset) {
+    if (!glassVisible) {
+      // Keep the child mounted and paint its independent content channel in
+      // the normal traversal while the blend group omits the glass surface.
+      if (child case final content?) context.paintChild(content, offset);
+      return;
+    }
+
     setUpLayer(offset);
     // Push the tracking layer during the normal paint traversal.
     // We pass an empty painter because the child is NOT drawn here;
@@ -372,7 +444,6 @@ class RenderLiquidGlass extends RenderProxyBox
     }
   }
 
-  Path getPath() {
-    return _lastPath;
-  }
+  // The backdrop clip must follow shape-only morphs even without layout.
+  Path getPath() => _cachedShapePath ??= shape.getOuterPath(Offset.zero & size);
 }

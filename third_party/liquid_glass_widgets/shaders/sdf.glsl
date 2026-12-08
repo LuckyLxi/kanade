@@ -25,7 +25,8 @@
 // Fix: every uShapeData[] access uses a literal integer index only.
 // getShapeSDFFromArray() is gone; sdf0()…sdf15() helpers expand each
 // shape slot with hardcoded literal offsets so glslang sees only constants.
-// sceneSDF is fully unrolled — no for-loops, no dynamic indexing.
+// All backends keep constant uniform-array indices, including the Vulkan and
+// OpenGL ES loop.
 //
 // ── Backward pass correctness ─────────────────────────────────────────────────
 // The symmetric bidirectional blend is a left-fold in both directions:
@@ -80,6 +81,7 @@ float sdfRRect(in vec2 p, in vec2 b, in float r) {
 // dT == dB and `mix` returns either value unchanged — symmetric shapes are
 // bit-exact identical to a plain `sdfRRect(p, b, r)` call.
 float sdfRRectAsym(in vec2 p, in vec2 b, in float rTop, in float rBottom) {
+    if (rTop == rBottom) return sdfRRect(p, b, rTop);
     float dT = sdfRRect(p, b, rTop);
     float dB = sdfRRect(p, b, rBottom);
     float t = smoothstep(-2.0, 2.0, p.y);
@@ -176,6 +178,120 @@ float smoothUnion(float d1, float d2, float k) {
     return min(d1, d2) - e * e * 0.25 / max(k, 1e-5);
 }
 
+// ── Shape distance + unit outward normal helpers ──────────────────────────────
+// Returns vec3(signedDistance, normal.x, normal.y) for O(N) 2-nearest
+// normal-weighted metaball smooth-union (CoreAnimation CASDFLayer law:
+// k_eff = k * 0.5 * (1 - dot(n1, n2))). Facing edges (dot = -1) merge at
+// full strength k; aligned parallel edges (dot = +1) keep zero bulge.
+
+vec2 _safeSign(vec2 p) {
+    return vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+}
+
+vec3 sdfRRectGrad(in vec2 p, in vec2 b, in float r) {
+    float shortest = min(b.x, b.y);
+    r = min(r, shortest);
+    vec2 q = abs(p) - b + r;
+    vec2 m = max(q, 0.0);
+    float mLen = length(m);
+    float d = min(max(q.x, q.y), 0.0) + mLen - r;
+    vec2 gLocal = (mLen > 1e-4)
+        ? (m / mLen)
+        : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    return vec3(d, _safeSign(p) * gLocal);
+}
+
+vec3 sdfRRectAsymGrad(in vec2 p, in vec2 b, in float rTop, in float rBottom) {
+    if (rTop == rBottom) return sdfRRectGrad(p, b, rTop);
+    vec3 gT = sdfRRectGrad(p, b, rTop);
+    vec3 gB = sdfRRectGrad(p, b, rBottom);
+    float t = smoothstep(-2.0, 2.0, p.y);
+    vec2 g = mix(gT.yz, gB.yz, t);
+    float gLen = length(g);
+    return vec3(mix(gT.x, gB.x, t), gLen > 1e-4 ? g / gLen : gT.yz);
+}
+
+vec3 sdfSquircleGrad(in vec2 p, in vec2 b, in float r) {
+    float boxShort = min(b.x, b.y);
+    r = min(r, boxShort);
+    float zone = min(r * 1.528, boxShort);
+    float base = 1.0 - 0.29289322 * (r / max(zone, 1e-4));
+    float n = -1.0 / log2(clamp(base, 0.5, 0.9999));
+    vec2 q = abs(p) - b + zone;
+    vec2 m = max(q, 0.0);
+    float M = max(m.x, m.y);
+    float corner = 0.0;
+    vec2 gLocal;
+    if (M > 1e-4) {
+        vec2 mNorm = m / M;
+        float mx = fastPow(mNorm.x, n);
+        float my = fastPow(mNorm.y, n);
+        corner = M * fastPow(mx + my, 1.0 / n);
+        vec2 dg = vec2(
+            mNorm.x > 1e-4 ? fastPow(mNorm.x, n - 1.0) : 0.0,
+            mNorm.y > 1e-4 ? fastPow(mNorm.y, n - 1.0) : 0.0);
+        float dgLen = length(dg);
+        gLocal = dgLen > 1e-4 ? (dg / dgLen) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    } else {
+        gLocal = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    }
+    float d = min(max(q.x, q.y), 0.0) + corner - zone;
+    return vec3(d, _safeSign(p) * gLocal);
+}
+
+vec3 sdfSquircleAsymGrad(in vec2 p, in vec2 b, in float rTop, in float rBottom) {
+    if (rTop == rBottom) return sdfSquircleGrad(p, b, rTop);
+    vec3 gT = sdfSquircleGrad(p, b, rTop);
+    vec3 gB = sdfSquircleGrad(p, b, rBottom);
+    float t = smoothstep(-2.0, 2.0, p.y);
+    vec2 g = mix(gT.yz, gB.yz, t);
+    float gLen = length(g);
+    return vec3(mix(gT.x, gB.x, t), gLen > 1e-4 ? g / gLen : gT.yz);
+}
+
+vec3 sdfEllipseGrad(vec2 p, vec2 r) {
+    r = max(r, 1e-4);
+    vec2 invR   = 1.0 / r;
+    vec2 invR2  = invR * invR;
+    vec2 pInvR  = p * invR;
+    float k1    = length(pInvR);
+    vec2 pInvR2 = p * invR2;
+    float k2    = length(pInvR2);
+    float d = (k1 * (k1 - 1.0)) / max(k2, 1e-4);
+    vec2 g = k2 > 1e-4 ? (pInvR2 / k2) : vec2(0.0, 1.0);
+    return vec3(d, g);
+}
+
+// CoreAnimation CASDFElementLayer refraction normal for a single native
+// frosted platter: evaluates the outward normal on a rounder 5/3 * r box so
+// refraction turns smoothly before straight edges meet corners, and blends
+// 50% ellipse gradient (gradientOvalization = 0.5) on large platters
+// (shortestSide >= 66 pt, ramped smoothly across 64..72 pt).
+vec2 nativePlatterNormal(
+    vec2 p,
+    vec2 center,
+    vec2 size,
+    float rTop,
+    float rBottom,
+    float dpr
+) {
+    vec2 pLocal = p - center;
+    vec2 b = max(size * 0.5, vec2(1e-4));
+    float boxShort = min(b.x, b.y);
+    float rTopG = min(rTop * (5.0 / 3.0), boxShort);
+    float rBotG = min(rBottom * (5.0 / 3.0), boxShort);
+    vec2 roundN = sdfRRectAsymGrad(pLocal, b, rTopG, rBotG).yz;
+    float shortSidePt = (2.0 * boxShort) / max(dpr, 1.0);
+    float ovalWeight = 0.5 * smoothstep(64.0, 72.0, shortSidePt);
+    if (ovalWeight > 1e-4) {
+        vec2 ellipseN = sdfEllipseGrad(pLocal, b).yz;
+        vec2 blended = mix(roundN, ellipseN, ovalWeight);
+        float bLen = length(blended);
+        return bLen > 1e-4 ? (blended / bLen) : roundN;
+    }
+    return roundN;
+}
+
 // ── Per-type dispatch ─────────────────────────────────────────────────────────
 
 // rTop / rBottom collapse to a single radius for symmetric shapes (caller
@@ -188,6 +304,13 @@ float getShapeSDF(float type, vec2 p, vec2 center, vec2 size, float rTop, float 
     return 0.0;
 }
 
+vec3 getShapeSDFGrad(float type, vec2 p, vec2 center, vec2 size, float rTop, float rBottom) {
+    if      (type == 1.0) return sdfSquircleAsymGrad(p - center, size / 2.0, rTop, rBottom);
+    else if (type == 2.0) return sdfEllipseGrad     (p - center, size / 2.0);
+    else if (type == 3.0) return sdfRRectAsymGrad   (p - center, size / 2.0, rTop, rBottom);
+    return vec3(1e9, 0.0, 1.0);
+}
+
 // ── Constant-index shape accessors ───────────────────────────────────────────
 // Macro reads uShapeData[] with *literal* offsets only — satisfies the GLSL ES
 // / SkSL / glslang requirement that array indices be constant expressions.
@@ -196,276 +319,137 @@ float getShapeSDF(float type, vec2 p, vec2 center, vec2 size, float rTop, float 
 // Stride: 7 floats per shape (was 6). Slot +6 is the bottom corner radius;
 // see the layout comment near the top of this file.
 
-#define SDF_SHAPE_N(BASE) \
-    getShapeSDF(uShapeData[BASE], p, \
-                vec2(uShapeData[BASE+1], uShapeData[BASE+2]), \
-                vec2(uShapeData[BASE+3], uShapeData[BASE+4]), \
-                uShapeData[BASE+5], \
-                uShapeData[BASE+6])
+#define SHAPE_FIELDS(BASE) \
+    vec2(uShapeData[BASE+1], uShapeData[BASE+2]), \
+    vec2(uShapeData[BASE+3], uShapeData[BASE+4]), \
+    uShapeData[BASE+5], uShapeData[BASE+6]
 
-float sdf0(vec2 p)  { return SDF_SHAPE_N(0);   }
-float sdf1(vec2 p)  { return SDF_SHAPE_N(7);   }
-float sdf2(vec2 p)  { return SDF_SHAPE_N(14);  }
-float sdf3(vec2 p)  { return SDF_SHAPE_N(21);  }
-float sdf4(vec2 p)  { return SDF_SHAPE_N(28);  }
-float sdf5(vec2 p)  { return SDF_SHAPE_N(35);  }
-float sdf6(vec2 p)  { return SDF_SHAPE_N(42);  }
-float sdf7(vec2 p)  { return SDF_SHAPE_N(49);  }
-#ifndef LGR_OPENGLES_CAP_SHAPES
-float sdf8(vec2 p)  { return SDF_SHAPE_N(56);  }
-float sdf9(vec2 p)  { return SDF_SHAPE_N(63);  }
-float sdf10(vec2 p) { return SDF_SHAPE_N(70);  }
-float sdf11(vec2 p) { return SDF_SHAPE_N(77);  }
-float sdf12(vec2 p) { return SDF_SHAPE_N(84);  }
-float sdf13(vec2 p) { return SDF_SHAPE_N(91);  }
-float sdf14(vec2 p) { return SDF_SHAPE_N(98);  }
-float sdf15(vec2 p) { return SDF_SHAPE_N(105); }
+#define SDF_SHAPE_N(BASE) getShapeSDF(uShapeData[BASE], p, SHAPE_FIELDS(BASE))
+#define SDF_GRAD_N(BASE) getShapeSDFGrad(uShapeData[BASE], p, SHAPE_FIELDS(BASE))
+
+#if defined(VULKAN) || defined(LGR_OPENGLES_CAP_SHAPES)
+// Cap shape evaluation at 8 on OpenGL ES / ANGLE even if VULKAN is ever
+// defined alongside LGR_OPENGLES_CAP_SHAPES.
+#ifdef LGR_OPENGLES_CAP_SHAPES
+#define LGR_SDF_LOOP_MAX 8
+#else
+#define LGR_SDF_LOOP_MAX MAX_SHAPES
 #endif
 
-// ── sceneSDF — fully unrolled, no loops, no dynamic indices ──────────────────
+struct SdfShape {
+    float type;
+    vec2 center;
+    vec2 size;
+    float rTop;
+    float rBottom;
+};
+
+// Select only the parameters here. Inlining the full distance and gradient
+// calculation for every slot exceeds some mobile Vulkan / OpenGL ES drivers'
+// link budget or stalls online shader compilation.
+#define SHAPE_AT(BASE) SdfShape(uShapeData[BASE], SHAPE_FIELDS(BASE))
+SdfShape shapeAt(int index) {
+    if (index == 0) return SHAPE_AT(0);
+    if (index == 1) return SHAPE_AT(7);
+    if (index == 2) return SHAPE_AT(14);
+    if (index == 3) return SHAPE_AT(21);
+    if (index == 4) return SHAPE_AT(28);
+    if (index == 5) return SHAPE_AT(35);
+    if (index == 6) return SHAPE_AT(42);
+#ifdef LGR_OPENGLES_CAP_SHAPES
+    return SHAPE_AT(49);
+#else
+    if (index == 7) return SHAPE_AT(49);
+    if (index == 8) return SHAPE_AT(56);
+    if (index == 9) return SHAPE_AT(63);
+    if (index == 10) return SHAPE_AT(70);
+    if (index == 11) return SHAPE_AT(77);
+    if (index == 12) return SHAPE_AT(84);
+    if (index == 13) return SHAPE_AT(91);
+    if (index == 14) return SHAPE_AT(98);
+    return SHAPE_AT(105);
+#endif
+}
+#endif
+
+float sdf0(vec2 p)  { return SDF_SHAPE_N(0);   }
+
+vec3 sdfGrad0(vec2 p)  { return SDF_GRAD_N(0);   }
+#if !defined(VULKAN) && !defined(LGR_OPENGLES_CAP_SHAPES)
+vec3 sdfGrad1(vec2 p)  { return SDF_GRAD_N(7);   }
+vec3 sdfGrad2(vec2 p)  { return SDF_GRAD_N(14);  }
+vec3 sdfGrad3(vec2 p)  { return SDF_GRAD_N(21);  }
+vec3 sdfGrad4(vec2 p)  { return SDF_GRAD_N(28);  }
+vec3 sdfGrad5(vec2 p)  { return SDF_GRAD_N(35);  }
+vec3 sdfGrad6(vec2 p)  { return SDF_GRAD_N(42);  }
+vec3 sdfGrad7(vec2 p)  { return SDF_GRAD_N(49);  }
+vec3 sdfGrad8(vec2 p)  { return SDF_GRAD_N(56);  }
+vec3 sdfGrad9(vec2 p)  { return SDF_GRAD_N(63);  }
+vec3 sdfGrad10(vec2 p) { return SDF_GRAD_N(70);  }
+vec3 sdfGrad11(vec2 p) { return SDF_GRAD_N(77);  }
+vec3 sdfGrad12(vec2 p) { return SDF_GRAD_N(84);  }
+vec3 sdfGrad13(vec2 p) { return SDF_GRAD_N(91);  }
+vec3 sdfGrad14(vec2 p) { return SDF_GRAD_N(98);  }
+vec3 sdfGrad15(vec2 p) { return SDF_GRAD_N(105); }
+#endif
+
+// ── sceneSDF — O(N) 2-nearest normal-weighted union ──────────
 //
-// MAINTAINER GUIDE — READ BEFORE EDITING
-// ────────────────────────────────────────
-// This function is intentionally written in a fully-unrolled style.
-// This is NOT a code-quality issue; it is the correct cross-platform
-// approach for GLSL that must compile on both Impeller/Metal AND
-// SkSL/glslang (Windows), where dynamic array indices are illegal.
+// Tracks the two closest shapes (near1, near2) with their analytical unit
+// outward normals in a single literal-indexed O(N) pass (16 shapes on
+// Metal/Vulkan, 8 on OpenGL ES / ANGLE) and blends them via CoreAnimation's
+// normal-weighted smooth union:
+//   k_eff = k * clamp(0.5 * (1.0 - dot(near1.yz, near2.yz)), 0.0, 1.0)
 //
-// HOW IT WORKS
-//   Symmetric bidirectional smooth-union, averaged 50/50:
-//     fwd(n) = leftFold(smoothUnion, [s0,  s1, …, s_{n-1}], k)  (L→R)
-//     bwd(n) = leftFold(smoothUnion, [s_{n-1}, …, s1,  s0], k)  (R→L)
-//     result = mix(fwd, bwd, 0.5)
-//   This cancels the blend-influence asymmetry in multi-shape groups.
-//   For n=2 smoothUnion is commutative so fwd==bwd (no visual change vs n=1).
-//
-// WHAT IS SAFE TO CHANGE — single touch points that propagate everywhere:
-//   • Shape type logic        → edit getShapeSDF()     above
-//   • Blend formula           → edit smoothUnion()     above
-//   • Shape data layout       → edit SDF_SHAPE_N macro above (and sdf0…sdf15)
-//
-// WHAT REQUIRES UNROLL UPDATE — mechanical but must be consistent:
-//   • Increasing MAX_SHAPES   → add sdfN() below, add one more n==N block
-//     with the same bNa/bNb/… intermediate-variable pattern shown for n=16.
-//   • Changing the fwd/bwd averaging strategy → update all 16 n-blocks;
-//     they all follow the same pattern so find-replace is reliable.
-//
-// WHY NOT #ifdef IMPELLER_TARGET_METAL + dynamic fallback?
-//   That would require maintaining two separate algorithm copies that must
-//   be kept in sync — a higher maintenance burden than the unrolled form.
-//   The literal-index version is equally or more efficient on Metal too,
-//   since the compiler can constant-fold and prefetch known offsets.
+// Properties:
+//   • Order-independent (perfectly symmetric regardless of shape order).
+//   • O(N) cost and compact AST (no O(N^2) pair loops, no dynamic indexing).
+//   • Facing edges (dot = -1) merge at full strength k; aligned parallel
+//     edges (dot = +1) keep k_eff = 0 with zero edge bulging.
+
+#define TRACK_NEAR2(S) \
+    if ((S).x < near1.x) { near2 = near1; near1 = (S); } \
+    else if ((S).x < near2.x) { near2 = (S); }
 
 float sceneSDF(vec2 p, int n, float k) {
     if (n <= 0) return 1e9;
+    if (n == 1) return sdf0(p);
 
-    // ── n = 1 ────────────────────────────────────────────────────────────────
-    float s0 = sdf0(p);
-    if (n == 1) return s0;
+    vec3 near1 = sdfGrad0(p);
+    vec3 near2 = vec3(1e9, 0.0, 1.0);
 
-    // ── n = 2 ────────────────────────────────────────────────────────────────
-    float s1  = sdf1(p);
-    float fwd = smoothUnion(s0, s1, k);
-    // bwd(2): smooth(s1, s0) — smoothUnion is commutative for n=2
-    float bwd = smoothUnion(s1, s0, k);
-    if (n == 2) return mix(fwd, bwd, 0.5);
-
-    // ── n = 3 ────────────────────────────────────────────────────────────────
-    float s2  = sdf2(p);
-    fwd = smoothUnion(fwd, s2, k);
-    // bwd(3): leftFold([s2, s1, s0])
-    // = smooth(smooth(s2, s1), s0)
-    float b3a = smoothUnion(s2, s1, k);
-    bwd       = smoothUnion(b3a, s0, k);
-    if (n == 3) return mix(fwd, bwd, 0.5);
-
-    // ── n = 4 ────────────────────────────────────────────────────────────────
-    float s3  = sdf3(p);
-    fwd = smoothUnion(fwd, s3, k);
-    // bwd(4): smooth(smooth(smooth(s3, s2), s1), s0)
-    float b4a = smoothUnion(s3, s2, k);
-    float b4b = smoothUnion(b4a, s1, k);
-    bwd       = smoothUnion(b4b, s0, k);
-    if (n == 4) return mix(fwd, bwd, 0.5);
-
-    // ── n = 5 ────────────────────────────────────────────────────────────────
-    float s4  = sdf4(p);
-    fwd = smoothUnion(fwd, s4, k);
-    float b5a = smoothUnion(s4, s3, k);
-    float b5b = smoothUnion(b5a, s2, k);
-    float b5c = smoothUnion(b5b, s1, k);
-    bwd       = smoothUnion(b5c, s0, k);
-    if (n == 5) return mix(fwd, bwd, 0.5);
-
-    // ── n = 6 ────────────────────────────────────────────────────────────────
-    float s5  = sdf5(p);
-    fwd = smoothUnion(fwd, s5, k);
-    float b6a = smoothUnion(s5, s4, k);
-    float b6b = smoothUnion(b6a, s3, k);
-    float b6c = smoothUnion(b6b, s2, k);
-    float b6d = smoothUnion(b6c, s1, k);
-    bwd       = smoothUnion(b6d, s0, k);
-    if (n == 6) return mix(fwd, bwd, 0.5);
-
-    // ── n = 7 ────────────────────────────────────────────────────────────────
-    float s6  = sdf6(p);
-    fwd = smoothUnion(fwd, s6, k);
-    float b7a = smoothUnion(s6, s5, k);
-    float b7b = smoothUnion(b7a, s4, k);
-    float b7c = smoothUnion(b7b, s3, k);
-    float b7d = smoothUnion(b7c, s2, k);
-    float b7e = smoothUnion(b7d, s1, k);
-    bwd       = smoothUnion(b7e, s0, k);
-    if (n == 7) return mix(fwd, bwd, 0.5);
-
-    // ── n = 8 ────────────────────────────────────────────────────────────────
-    float s7  = sdf7(p);
-    fwd = smoothUnion(fwd, s7, k);
-    float b8a = smoothUnion(s7, s6, k);
-    float b8b = smoothUnion(b8a, s5, k);
-    float b8c = smoothUnion(b8b, s4, k);
-    float b8d = smoothUnion(b8c, s3, k);
-    float b8e = smoothUnion(b8d, s2, k);
-    float b8f = smoothUnion(b8e, s1, k);
-    bwd       = smoothUnion(b8f, s0, k);
-    if (n == 8) return mix(fwd, bwd, 0.5);
-
-#ifdef LGR_OPENGLES_CAP_SHAPES
-    // On OpenGL ES / ANGLE (Windows and Android GLES), clamp evaluation to 8
-    // shapes maximum to avoid AST node explosion in runtime JIT compilers
-    // (e.g. Intel Arc ANGLE / PowerVR GE8320).
-    return mix(fwd, bwd, 0.5);
+#if defined(VULKAN) || defined(LGR_OPENGLES_CAP_SHAPES)
+    for (int i = 1; i < LGR_SDF_LOOP_MAX; ++i) {
+        if (i >= n) break;
+        SdfShape shape = shapeAt(i);
+        vec3 candidate = getShapeSDFGrad(shape.type, p, shape.center,
+                                         shape.size, shape.rTop, shape.rBottom);
+        TRACK_NEAR2(candidate);
+    }
 #else
-    // ── n = 9 ────────────────────────────────────────────────────────────────
-    float s8  = sdf8(p);
-    fwd = smoothUnion(fwd, s8, k);
-    float b9a = smoothUnion(s8, s7, k);
-    float b9b = smoothUnion(b9a, s6, k);
-    float b9c = smoothUnion(b9b, s5, k);
-    float b9d = smoothUnion(b9c, s4, k);
-    float b9e = smoothUnion(b9d, s3, k);
-    float b9f = smoothUnion(b9e, s2, k);
-    float b9g = smoothUnion(b9f, s1, k);
-    bwd       = smoothUnion(b9g, s0, k);
-    if (n == 9) return mix(fwd, bwd, 0.5);
-
-    // ── n = 10 ───────────────────────────────────────────────────────────────
-    float s9   = sdf9(p);
-    fwd = smoothUnion(fwd, s9, k);
-    float b10a = smoothUnion(s9, s8, k);
-    float b10b = smoothUnion(b10a, s7, k);
-    float b10c = smoothUnion(b10b, s6, k);
-    float b10d = smoothUnion(b10c, s5, k);
-    float b10e = smoothUnion(b10d, s4, k);
-    float b10f = smoothUnion(b10e, s3, k);
-    float b10g = smoothUnion(b10f, s2, k);
-    float b10h = smoothUnion(b10g, s1, k);
-    bwd        = smoothUnion(b10h, s0, k);
-    if (n == 10) return mix(fwd, bwd, 0.5);
-
-    // ── n = 11 ───────────────────────────────────────────────────────────────
-    float s10   = sdf10(p);
-    fwd = smoothUnion(fwd, s10, k);
-    float b11a  = smoothUnion(s10, s9, k);
-    float b11b  = smoothUnion(b11a, s8, k);
-    float b11c  = smoothUnion(b11b, s7, k);
-    float b11d  = smoothUnion(b11c, s6, k);
-    float b11e  = smoothUnion(b11d, s5, k);
-    float b11f  = smoothUnion(b11e, s4, k);
-    float b11g  = smoothUnion(b11f, s3, k);
-    float b11h  = smoothUnion(b11g, s2, k);
-    float b11i  = smoothUnion(b11h, s1, k);
-    bwd         = smoothUnion(b11i, s0, k);
-    if (n == 11) return mix(fwd, bwd, 0.5);
-
-    // ── n = 12 ───────────────────────────────────────────────────────────────
-    float s11   = sdf11(p);
-    fwd = smoothUnion(fwd, s11, k);
-    float b12a  = smoothUnion(s11, s10, k);
-    float b12b  = smoothUnion(b12a, s9, k);
-    float b12c  = smoothUnion(b12b, s8, k);
-    float b12d  = smoothUnion(b12c, s7, k);
-    float b12e  = smoothUnion(b12d, s6, k);
-    float b12f  = smoothUnion(b12e, s5, k);
-    float b12g  = smoothUnion(b12f, s4, k);
-    float b12h  = smoothUnion(b12g, s3, k);
-    float b12i  = smoothUnion(b12h, s2, k);
-    float b12j  = smoothUnion(b12i, s1, k);
-    bwd         = smoothUnion(b12j, s0, k);
-    if (n == 12) return mix(fwd, bwd, 0.5);
-
-    // ── n = 13 ───────────────────────────────────────────────────────────────
-    float s12   = sdf12(p);
-    fwd = smoothUnion(fwd, s12, k);
-    float b13a  = smoothUnion(s12, s11, k);
-    float b13b  = smoothUnion(b13a, s10, k);
-    float b13c  = smoothUnion(b13b, s9, k);
-    float b13d  = smoothUnion(b13c, s8, k);
-    float b13e  = smoothUnion(b13d, s7, k);
-    float b13f  = smoothUnion(b13e, s6, k);
-    float b13g  = smoothUnion(b13f, s5, k);
-    float b13h  = smoothUnion(b13g, s4, k);
-    float b13i  = smoothUnion(b13h, s3, k);
-    float b13j  = smoothUnion(b13i, s2, k);
-    float b13k  = smoothUnion(b13j, s1, k);
-    bwd         = smoothUnion(b13k, s0, k);
-    if (n == 13) return mix(fwd, bwd, 0.5);
-
-    // ── n = 14 ───────────────────────────────────────────────────────────────
-    float s13   = sdf13(p);
-    fwd = smoothUnion(fwd, s13, k);
-    float b14a  = smoothUnion(s13, s12, k);
-    float b14b  = smoothUnion(b14a, s11, k);
-    float b14c  = smoothUnion(b14b, s10, k);
-    float b14d  = smoothUnion(b14c, s9, k);
-    float b14e  = smoothUnion(b14d, s8, k);
-    float b14f  = smoothUnion(b14e, s7, k);
-    float b14g  = smoothUnion(b14f, s6, k);
-    float b14h  = smoothUnion(b14g, s5, k);
-    float b14i  = smoothUnion(b14h, s4, k);
-    float b14j  = smoothUnion(b14i, s3, k);
-    float b14k  = smoothUnion(b14j, s2, k);
-    float b14l  = smoothUnion(b14k, s1, k);
-    bwd         = smoothUnion(b14l, s0, k);
-    if (n == 14) return mix(fwd, bwd, 0.5);
-
-    // ── n = 15 ───────────────────────────────────────────────────────────────
-    float s14   = sdf14(p);
-    fwd = smoothUnion(fwd, s14, k);
-    float b15a  = smoothUnion(s14, s13, k);
-    float b15b  = smoothUnion(b15a, s12, k);
-    float b15c  = smoothUnion(b15b, s11, k);
-    float b15d  = smoothUnion(b15c, s10, k);
-    float b15e  = smoothUnion(b15d, s9, k);
-    float b15f  = smoothUnion(b15e, s8, k);
-    float b15g  = smoothUnion(b15f, s7, k);
-    float b15h  = smoothUnion(b15g, s6, k);
-    float b15i  = smoothUnion(b15h, s5, k);
-    float b15j  = smoothUnion(b15i, s4, k);
-    float b15k  = smoothUnion(b15j, s3, k);
-    float b15l  = smoothUnion(b15k, s2, k);
-    float b15m  = smoothUnion(b15l, s1, k);
-    bwd         = smoothUnion(b15m, s0, k);
-    if (n == 15) return mix(fwd, bwd, 0.5);
-
-    // ── n = 16 (MAX_SHAPES) ───────────────────────────────────────────────────
-    float s15   = sdf15(p);
-    fwd = smoothUnion(fwd, s15, k);
-    float b16a  = smoothUnion(s15, s14, k);
-    float b16b  = smoothUnion(b16a, s13, k);
-    float b16c  = smoothUnion(b16b, s12, k);
-    float b16d  = smoothUnion(b16c, s11, k);
-    float b16e  = smoothUnion(b16d, s10, k);
-    float b16f  = smoothUnion(b16e, s9, k);
-    float b16g  = smoothUnion(b16f, s8, k);
-    float b16h  = smoothUnion(b16g, s7, k);
-    float b16i  = smoothUnion(b16h, s6, k);
-    float b16j  = smoothUnion(b16i, s5, k);
-    float b16k  = smoothUnion(b16j, s4, k);
-    float b16l  = smoothUnion(b16k, s3, k);
-    float b16m  = smoothUnion(b16l, s2, k);
-    float b16n  = smoothUnion(b16m, s1, k);
-    bwd         = smoothUnion(b16n, s0, k);
-    return mix(fwd, bwd, 0.5);
+    vec3 s1 = sdfGrad1(p);
+    TRACK_NEAR2(s1);
+    if (n > 2)  { vec3 s2  = sdfGrad2(p);  TRACK_NEAR2(s2);  }
+    if (n > 3)  { vec3 s3  = sdfGrad3(p);  TRACK_NEAR2(s3);  }
+    if (n > 4)  { vec3 s4  = sdfGrad4(p);  TRACK_NEAR2(s4);  }
+    if (n > 5)  { vec3 s5  = sdfGrad5(p);  TRACK_NEAR2(s5);  }
+    if (n > 6)  { vec3 s6  = sdfGrad6(p);  TRACK_NEAR2(s6);  }
+    if (n > 7)  { vec3 s7  = sdfGrad7(p);  TRACK_NEAR2(s7);  }
+    if (n > 8)  { vec3 s8  = sdfGrad8(p);  TRACK_NEAR2(s8);  }
+    if (n > 9)  { vec3 s9  = sdfGrad9(p);  TRACK_NEAR2(s9);  }
+    if (n > 10) { vec3 s10 = sdfGrad10(p); TRACK_NEAR2(s10); }
+    if (n > 11) { vec3 s11 = sdfGrad11(p); TRACK_NEAR2(s11); }
+    if (n > 12) { vec3 s12 = sdfGrad12(p); TRACK_NEAR2(s12); }
+    if (n > 13) { vec3 s13 = sdfGrad13(p); TRACK_NEAR2(s13); }
+    if (n > 14) { vec3 s14 = sdfGrad14(p); TRACK_NEAR2(s14); }
+    if (n > 15) { vec3 s15 = sdfGrad15(p); TRACK_NEAR2(s15); }
 #endif
+
+    if (k <= 0.0) return near1.x;
+    float normalWeight = clamp(0.5 * (1.0 - dot(near1.yz, near2.yz)), 0.0, 1.0);
+    // Smoothly revert to isotropic k when shapes overlap deeply so interior
+    // medial-axis normal flips never introduce creases in finite-difference normals.
+    float exteriorGate = smoothstep(-k, 0.0, max(near1.x, near2.x));
+    float effectiveWeight = mix(1.0, normalWeight, exteriorGate);
+    return smoothUnion(near1.x, near2.x, k * effectiveWeight);
 }

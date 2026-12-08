@@ -5,7 +5,12 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../../src/renderer/glass_backdrop_group.dart';
+import '../../../src/renderer/glass_backdrop_group_boundary.dart'
+    show GlassBackdropHoistSlot;
 import '../../../src/renderer/liquid_glass_renderer.dart';
+import '../../../src/widgets/surfaces/bar_item_style_resolver.dart';
+import '../../../src/widgets/surfaces/status_bar_row.dart';
 import '../../../src/widgets/surfaces/vertical_bar_title_row.dart';
 import '../../../theme/glass_theme_helpers.dart';
 import '../../../types/glass_quality.dart';
@@ -48,6 +53,14 @@ abstract final class GlassNavPinnedMetrics {
 
   /// Icon size inside both clusters.
   static const double iconSize = 22.0;
+
+  /// Horizontal padding on each side of a [GlassBarItem.text] label inside its
+  /// capsule in a horizontal bar.
+  static const double textHorizontalPadding = kBarItemTextHorizontalPadding;
+
+  /// Default translucent glass fill alpha for [GlassBarItemStyle.prominent]
+  /// bar capsules when the resolved fill colour is fully opaque.
+  static const double prominentTintAlpha = kBarItemProminentTintAlpha;
 
   /// Height of the toolbar row, matching [GlassAppBar.toolbarHeight].
   static const double toolbarHeight = 44.0;
@@ -402,6 +415,19 @@ class GlassNavPinnedHost extends StatelessWidget {
       return _buildVertical(context, verticalBar, coverageScale, settings);
     }
 
+    double? heightOf(GlassNavBarRegistration r) {
+      if (r.toolbarHeight == null && r.buttonSize == null) return null;
+      return math.max(
+        r.toolbarHeight ?? GlassNavPinnedMetrics.toolbarHeight,
+        r.buttonSize ?? 0.0,
+      );
+    }
+
+    final barHeight = heightOf(state.flowTo) ??
+        heightOf(state.flowFrom) ??
+        GlassNavPinnedMetrics.toolbarHeight;
+    final statusRow = StatusBarRow.of(context);
+
     Widget chrome = Stack(
       clipBehavior: Clip.none,
       children: [
@@ -415,6 +441,7 @@ class GlassNavPinnedHost extends StatelessWidget {
               state: state,
               groupsFor: (context, registration) => groupGlassNavBarItems(
                 _itemsFor(context, state, registration, side),
+                buttonSize: registration.buttonSize,
               ),
               anchoredAtStart: (side == _BarSide.leading) ==
                   (textDirection == TextDirection.ltr),
@@ -422,6 +449,7 @@ class GlassNavPinnedHost extends StatelessWidget {
                   ? AlignmentDirectional.centerStart
                   : AlignmentDirectional.centerEnd,
               coverageScale: coverageScale,
+              minCross: statusRow == null ? barHeight : 0.0,
             ),
           ),
       ],
@@ -438,16 +466,49 @@ class GlassNavPinnedHost extends StatelessWidget {
         state.flowFrom.horizontalInset ??
         GlassNavPinnedMetrics.horizontalPadding;
 
+    final bool startsLocalGroup = GlassBackdropGroup.keyOf(context) == null;
+    final Widget groupedChrome = GlassIsolationScope(
+      isolated: true,
+      defaultQuality: GlassQuality.premium,
+      child: GlassBackdropGroup(
+        joinEnclosing: true,
+        child: Stack(
+          fit: StackFit.passthrough,
+          clipBehavior: Clip.none,
+          children: [
+            if (startsLocalGroup)
+              const Positioned.fill(
+                key: ValueKey('glass_nav_pinned_backdrop_hoist'),
+                child: IgnorePointer(child: GlassBackdropHoistSlot()),
+              ),
+            KeyedSubtree(
+              key: const ValueKey('glass_nav_pinned_chrome_content'),
+              child: chrome,
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // On iPhone Duo's inner display held upright the chrome shares the status
+    // bar's row, centred in it, as the route's own bar lays its row out.
+    if (statusRow != null) {
+      return Positioned(
+        top: statusRow.top +
+            (statusRow.height - GlassNavPinnedMetrics.toolbarHeight) / 2,
+        left: statusRow.left,
+        right: statusRow.right,
+        height: GlassNavPinnedMetrics.toolbarHeight,
+        child: groupedChrome,
+      );
+    }
+
     return Positioned(
       top: topPad,
       left: inset,
       right: inset,
-      height: GlassNavPinnedMetrics.toolbarHeight,
-      child: GlassIsolationScope(
-        isolated: true,
-        defaultQuality: GlassQuality.premium,
-        child: chrome,
-      ),
+      height: barHeight,
+      child: groupedChrome,
     );
   }
 
@@ -505,6 +566,7 @@ class GlassNavPinnedHost extends StatelessWidget {
               _itemsFor(context, state, registration, side)
                   .where((item) => _goesInStrip(item, vertical: false))
                   .toList(),
+              buttonSize: registration.buttonSize,
             ),
         ];
 
@@ -605,6 +667,7 @@ class GlassNavBarGroup {
     required this.items,
     required this.background,
     this.axis = Axis.horizontal,
+    this.buttonSize,
   });
 
   /// The items sharing this group's background, leading to trailing.
@@ -617,6 +680,11 @@ class GlassNavBarGroup {
   /// iPhone Duo's vertical strip.
   final Axis axis;
 
+  /// Optional diameter override for standalone buttons in a horizontal bar.
+  ///
+  /// Defaults to [GlassNavPinnedMetrics.backDiameter] (`44.0`) when null.
+  final double? buttonSize;
+
   /// Whether a glass shell is drawn behind [items].
   bool get glass =>
       background != GlassBarItemBackground.none &&
@@ -625,17 +693,27 @@ class GlassNavBarGroup {
   /// Thickness of the shell across the bar: its height in a horizontal bar,
   /// its width in the vertical strip.
   ///
-  /// A group that shares with nothing is the 44pt circular button iOS 26 draws
-  /// for a lone bar item — at that height the capsule's 22pt radius is clamped
-  /// to exactly half the box, so the rounded rectangle *is* a circle. A shared
-  /// capsule keeps the taller icon-slot height it has always had. In the strip
-  /// every control is [GlassVerticalBarMetrics.controlExtent] wide.
+  /// A group that shares with nothing is the circular button iOS 26 draws
+  /// for a lone bar item — at that height the capsule's [borderRadius] is
+  /// clamped to exactly half the box, so the rounded rectangle *is* a circle.
+  /// A shared capsule keeps the 2pt taller icon-slot height it has always had.
+  /// In the strip every control is [GlassVerticalBarMetrics.controlExtent]
+  /// wide.
   double get crossExtent {
     if (axis == Axis.vertical) return GlassVerticalBarMetrics.controlExtent;
+    final diameter = buttonSize ?? GlassNavPinnedMetrics.backDiameter;
     return background == GlassBarItemBackground.shared
-        ? GlassNavPinnedMetrics.slot
-        : GlassNavPinnedMetrics.backDiameter;
+        ? diameter +
+            (GlassNavPinnedMetrics.slot - GlassNavPinnedMetrics.backDiameter)
+        : diameter;
   }
+
+  /// Corner radius of the group's glass shell before any morph scale.
+  ///
+  /// Half of [crossExtent] so a single-item group (whether `separate` at `44pt`
+  /// or `shared` at `46pt`) is always a true circle and a multi-item capsule
+  /// always has semicircular stadium ends.
+  double get borderRadius => crossExtent / 2.0;
 
   /// Length of an icon slot along the bar.
   ///
@@ -649,7 +727,12 @@ class GlassNavBarGroup {
       : crossExtent;
 
   /// Press-stretch factor for the shell.
-  double get stretch => background == GlassBarItemBackground.shared
+  ///
+  /// Shared capsules and text pills use [GlassNavPinnedMetrics.capsuleStretch]
+  /// (`0.15`) so wider pills do not over-stretch; circular standalone icons
+  /// keep [GlassNavPinnedMetrics.buttonStretch] (`0.5`).
+  double get stretch => background == GlassBarItemBackground.shared ||
+          items.any((item) => item is GlassBarTextItem)
       ? GlassNavPinnedMetrics.capsuleStretch
       : GlassNavPinnedMetrics.buttonStretch;
 
@@ -672,6 +755,7 @@ class GlassNavBarGroup {
 List<GlassNavBarGroup> groupGlassNavBarItems(
   List<GlassBarItem> items, {
   Axis axis = Axis.horizontal,
+  double? buttonSize,
 }) {
   final groups = <GlassNavBarGroup>[];
   var run = <GlassBarActionItem>[];
@@ -682,6 +766,7 @@ List<GlassNavBarGroup> groupGlassNavBarItems(
       items: run,
       background: GlassBarItemBackground.shared,
       axis: axis,
+      buttonSize: buttonSize,
     ));
     run = <GlassBarActionItem>[];
   }
@@ -709,6 +794,7 @@ List<GlassNavBarGroup> groupGlassNavBarItems(
       items: [item],
       background: item.background,
       axis: axis,
+      buttonSize: buttonSize,
     ));
   }
   flushRun();
@@ -808,8 +894,9 @@ List<GlassNavBarGroup> fitGlassNavStripGroups(
       entries.addAll(item.menuItems);
       continue;
     }
+    if (!item.hasTap) continue;
     entries.add(GlassMenuItem(
-      title: item.label ?? '',
+      title: item.label ?? (item is GlassBarTextItem ? item.title : ''),
       icon: switch (item) {
         GlassBarIconItem(:final icon) => icon,
         GlassBarSheetItem(:final icon) => icon,
@@ -820,6 +907,7 @@ List<GlassNavBarGroup> fitGlassNavStripGroups(
           item is GlassBarSheetItem ? () => item.onPresent(null) : item.onTap,
     ));
   }
+  if (entries.isEmpty) return kept;
   return [
     ...kept,
     GlassNavBarGroup(
@@ -829,6 +917,8 @@ List<GlassNavBarGroup> fitGlassNavStripGroups(
           menuItems: entries,
           id: _overflowItemId,
           background: GlassBarItemBackground.separate,
+          useRootOverlay:
+              overflow.any((i) => i is GlassBarMenuItem && i.useRootOverlay),
         ),
       ],
       background: GlassBarItemBackground.separate,
@@ -934,6 +1024,7 @@ class _PinnedSide extends StatelessWidget {
     required this.scaleAlignment,
     required this.coverageScale,
     this.axis = Axis.horizontal,
+    this.minCross = 0.0,
   });
 
   final GlassNavPinnedState state;
@@ -957,6 +1048,12 @@ class _PinnedSide extends StatelessWidget {
 
   /// The direction groups run in.
   final Axis axis;
+
+  /// Minimum thickness of the run across its axis at rest.
+  ///
+  /// Centres shells vertically inside a taller toolbar without bounding
+  /// `maxHeight`, so the gel swell is never clamped.
+  final double minCross;
 
   @override
   Widget build(BuildContext context) {
@@ -1036,7 +1133,7 @@ class _PinnedSide extends StatelessWidget {
         state.transition != GlassEffectTransition.identity &&
         !GlassAccessibilityData.of(context).reduceMotion;
     bool buds(GlassNavBarGroup group) =>
-        group.glass && group.items.every((item) => item.tintColor == null);
+        group.glass && !group.items.any(barItemHasCustomShellMaterial);
 
     // The neighbour a group buds from: the one beyond it, which it pushes
     // away, or else the one nearer the edge.
@@ -1135,6 +1232,7 @@ class _PinnedSide extends StatelessWidget {
           ? GlassVerticalBarMetrics.spacing
           : GlassNavPinnedMetrics.groupGap,
       positionT: positionT,
+      minCross: minCross,
       children: children,
     );
 
@@ -1218,6 +1316,7 @@ class _PinnedRun extends MultiChildRenderObjectWidget {
     required this.anchoredAtStart,
     required this.spacing,
     required this.positionT,
+    this.minCross = 0.0,
     required super.children,
   });
 
@@ -1234,12 +1333,16 @@ class _PinnedRun extends MultiChildRenderObjectWidget {
   /// Interpolation from the outgoing run to the incoming one.
   final double positionT;
 
+  /// Minimum thickness across the run at rest.
+  final double minCross;
+
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderPinnedRun(
         axis: axis,
         anchoredAtStart: anchoredAtStart,
         spacing: spacing,
         positionT: positionT,
+        minCross: minCross,
       );
 
   @override
@@ -1248,7 +1351,8 @@ class _PinnedRun extends MultiChildRenderObjectWidget {
       ..axis = axis
       ..anchoredAtStart = anchoredAtStart
       ..spacing = spacing
-      ..positionT = positionT;
+      ..positionT = positionT
+      ..minCross = minCross;
   }
 }
 
@@ -1261,10 +1365,12 @@ class _RenderPinnedRun extends RenderBox
     required bool anchoredAtStart,
     required double spacing,
     required double positionT,
+    double minCross = 0.0,
   })  : _axis = axis,
         _anchoredAtStart = anchoredAtStart,
         _spacing = spacing,
-        _positionT = positionT;
+        _positionT = positionT,
+        _minCross = minCross;
 
   Axis _axis;
   set axis(Axis value) {
@@ -1291,6 +1397,13 @@ class _RenderPinnedRun extends RenderBox
   set positionT(double value) {
     if (_positionT == value) return;
     _positionT = value;
+    markNeedsLayout();
+  }
+
+  double _minCross;
+  set minCross(double value) {
+    if (_minCross == value) return;
+    _minCross = value;
     markNeedsLayout();
   }
 
@@ -1356,7 +1469,7 @@ class _RenderPinnedRun extends RenderBox
 
     // Across the run every shell centres on the thickest one at rest, so a
     // swelling shell and its neighbours share a centre line.
-    var rest = 0.0;
+    var rest = _minCross;
     for (var i = 0; i < datas.length; i++) {
       rest = math.max(rest, datas[i].restCross ?? _crossOf(sizes[i]));
     }
@@ -1364,7 +1477,7 @@ class _RenderPinnedRun extends RenderBox
     final distances = <double>[];
     final offsets = <double>[];
     var main = 0.0;
-    var cross = 0.0;
+    var cross = _minCross;
     for (var i = 0; i < datas.length; i++) {
       final from = distanceOn(i, from: true);
       final to = distanceOn(i, from: false);
@@ -1556,13 +1669,20 @@ class GlassNavActionSlot {
   /// Whether this item exists only on the outgoing route.
   bool get isExit => toItem == null;
 
-  /// Whether both sides exist but render different content.
+  /// Whether both sides exist but render different content or visual style.
   bool get crossFades {
     final from = fromItem;
     final to = toItem;
-    return from != null &&
-        to != null &&
-        !_sameContent(from.content, to.content);
+    if (from == null || to == null) return false;
+    if (from.style != to.style ||
+        from.tintColor != to.tintColor ||
+        from.enabled != to.enabled) {
+      return true;
+    }
+    if (from is GlassBarTextItem && to is GlassBarTextItem) {
+      return from.title != to.title || from.textStyle != to.textStyle;
+    }
+    return !_sameContent(from.content, to.content);
   }
 
   /// Whether two content widgets draw the same thing.
@@ -2458,9 +2578,9 @@ class _PinnedGroupState extends State<_PinnedGroup> {
               child: _ClusterItem(
                 item: fromItem,
                 enabled: false,
+                crossExtent: fromGroup.crossExtent,
                 slotExtent: fromGroup.slotExtent,
                 axis: fromGroup.axis,
-                tintColor: fromItem.tintColor,
               ),
             ));
           }
@@ -2479,9 +2599,9 @@ class _PinnedGroupState extends State<_PinnedGroup> {
             child: _ClusterItem(
               item: fromItem,
               enabled: false,
+              crossExtent: fromGroup.crossExtent,
               slotExtent: fromGroup.slotExtent,
               axis: fromGroup.axis,
-              tintColor: fromItem.tintColor,
             ),
           ));
         }
@@ -2511,9 +2631,9 @@ class _PinnedGroupState extends State<_PinnedGroup> {
               child: _ClusterItem(
                 item: toItem,
                 enabled: state.settled,
+                crossExtent: toGroup.crossExtent,
                 slotExtent: toGroup.slotExtent,
                 axis: toGroup.axis,
-                tintColor: toItem.tintColor,
                 onMenuTap: identical(toItem, menuItem) ? _menu.open : null,
                 onSheetTap: _presentSheet,
               ),
@@ -2540,9 +2660,9 @@ class _PinnedGroupState extends State<_PinnedGroup> {
             child: _ClusterItem(
               item: toItem,
               enabled: state.settled,
+              crossExtent: toGroup.crossExtent,
               slotExtent: toGroup.slotExtent,
               axis: toGroup.axis,
-              tintColor: toItem.tintColor,
               onMenuTap: identical(toItem, menuItem) ? _menu.open : null,
               onSheetTap: _presentSheet,
             ),
@@ -2614,7 +2734,10 @@ class _PinnedGroupState extends State<_PinnedGroup> {
               // trigger to open one. It matches GlassMenu's own default.
               menuWidth: menuItem?.menuWidth ?? 200,
               menuHeight: menuItem?.menuHeight,
+              settings: menuItem?.menuSettings,
+              autoAdjustToScreen: true,
               platformViewBackdrop: platformViewBackdrop,
+              useRootOverlay: menuItem?.useRootOverlay ?? false,
               triggerBuilder: (context, _) => toGroup.glass
                   ? _buildShell(
                       cluster: cluster,
@@ -2623,15 +2746,23 @@ class _PinnedGroupState extends State<_PinnedGroup> {
                         toGroup.stretch,
                         clampedT,
                       )!,
+                      borderRadius: lerpDouble(
+                        fromGroup.borderRadius,
+                        toGroup.borderRadius,
+                        clampedT,
+                      )!,
                       morphScale: morphScale,
                       platformViewBackdrop: platformViewBackdrop,
-                      // Forward tintColor from a single-item separate group.
-                      // Multi-item shared groups never have tintColor
-                      // (asserted in groupGlassNavBarItems), so items.first is
-                      // always the only item.
-                      tintColor: toGroup.items.length == 1
-                          ? toGroup.items.first.tintColor
-                          : null,
+                      interactive: toGroup.items.any((item) => item.enabled),
+                      settings: resolveMorphingBarGroupSettings(
+                        context,
+                        fromGlass: fromGroup.glass,
+                        fromItems: fromGroup.items,
+                        toGlass: toGroup.glass,
+                        toItems: toGroup.items,
+                        t: clampedT,
+                        settled: state.settled,
+                      ),
                     )
                   : cluster,
             );
@@ -2653,33 +2784,33 @@ class _PinnedGroupState extends State<_PinnedGroup> {
   Widget _buildShell({
     required Widget cluster,
     required double stretch,
+    required double borderRadius,
     required double morphScale,
     required bool platformViewBackdrop,
-    Color? tintColor,
+    required bool interactive,
+    LiquidGlassSettings? settings,
   }) {
-    // Build LiquidGlassSettings only when a tint is requested.
-    // GlassBodyMode.clear performs direct alpha-composite tinting, preserving
-    // the exact design-token hex value while retaining specular and Fresnel
-    // rim physics — matching iOS 26's Metal path for coloured bar buttons.
-    // The tint replaces the body colour only: it starts from the bar's button
-    // settings, so the capsule keeps the outline and rim its neighbours get.
-    final settings = tintColor != null
-        ? (DefaultButtonSettings.of(context) ?? const LiquidGlassSettings())
-            .copyWith(glassColor: tintColor, bodyMode: GlassBodyMode.clear)
-        : null;
     return GlassButton.custom(
       onTap: () {},
       platformViewBackdrop: platformViewBackdrop,
       // The radius scales with the gel so the shape stays a true scaled
       // capsule rather than squaring off as it inflates.
       shape: LiquidRoundedRectangle(
-        borderRadius: GlassNavPinnedMetrics.capsuleRadius * morphScale,
+        borderRadius: borderRadius * morphScale,
       ),
       // Sized by the measured cluster, exactly as GlassButtonGroup.icons
       // sizes to its content.
       width: null,
       height: null,
-      stretch: stretch,
+      // When every item in the capsule is disabled, suppress press lift,
+      // stretch, and glow while keeping the neutral glass shell at full
+      // clarity (never wrapping the glass in an ancestor Opacity).
+      interactionScale: interactive ? null : 1.0,
+      stretch: interactive ? stretch : 0.0,
+      glowRadius: interactive ? null : 0.0,
+      glowOpacity: interactive ? null : 0.0,
+      ambientBaseLight: interactive ? null : 0.0,
+      pressLightColor: interactive ? null : const Color(0x00000000),
       useOwnLayer: !widget.grouped,
       canRequestFocus: false,
       excludeFromSemantics: true,
@@ -2721,15 +2852,16 @@ class _OwnGlassDissolve extends StatelessWidget {
 
 /// One item's content inside the cluster.
 ///
-/// Icons are padded to the standard slot width; custom content is measured at
-/// whatever width it wants, which is what lets it sit in the bar at all.
+/// Icons are padded to the standard slot width; text items size to their
+/// styled label with horizontal pill padding and a minimum width equal to the
+/// shell's cross extent; custom content is measured at whatever width it wants.
 class _ClusterItem extends StatelessWidget {
   const _ClusterItem({
     required this.item,
     required this.enabled,
+    required this.crossExtent,
     required this.slotExtent,
     this.axis = Axis.horizontal,
-    this.tintColor,
     this.onMenuTap,
     this.onSheetTap,
   });
@@ -2737,11 +2869,9 @@ class _ClusterItem extends StatelessWidget {
   final GlassBarActionItem item;
   final bool enabled;
 
-  /// Tint colour forwarded from [GlassBarActionItem.tintColor].
-  ///
-  /// When non-null, the icon/label foreground is set to high-contrast white
-  /// or black so content remains readable over the coloured glass capsule.
-  final Color? tintColor;
+  /// Cross-axis thickness of the group shell (capsule height in a horizontal
+  /// bar, strip width in a vertical strip).
+  final double crossExtent;
 
   /// Length an icon is padded to along the bar, matching the group it sits
   /// in.
@@ -2763,39 +2893,33 @@ class _ClusterItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Promoted to a local so the switch below and the sheet branch further
-    // down can both narrow it.
+    // Promoted to a local so the sheet branch below can narrow it.
     final item = this.item;
     final interactive = enabled && item.enabled;
 
-    Widget slot(Widget icon) => axis == Axis.vertical
-        ? SizedBox(height: slotExtent, child: Center(child: icon))
-        : SizedBox(width: slotExtent, child: Center(child: icon));
-
-    Widget content = switch (item) {
-      GlassBarIconItem(:final icon) => slot(icon),
-      GlassBarMenuItem(:final icon) => slot(icon),
-      GlassBarSheetItem(:final icon) => slot(icon),
-      GlassBarCustomItem(:final child) => child,
-    };
-
-    content = IconTheme.merge(
-      data: IconThemeData(
-        size: GlassNavPinnedMetrics.iconSize,
-        // When a tint colour is active, flip the foreground to high-contrast
-        // white or black so it remains readable over the coloured capsule.
-        // Falls back to the standard CupertinoColors.label when untinted.
-        color: tintColor != null
-            ? (tintColor!.computeLuminance() > 0.35
-                ? const Color(0xFF000000)
-                : const Color(0xFFFFFFFF))
-            : CupertinoColors.label.resolveFrom(context),
-      ),
-      child: content,
+    Widget content = buildBarItemSlotContent(
+      context,
+      item: item,
+      crossExtent: crossExtent,
+      slotExtent: slotExtent,
+      iconSize: GlassNavPinnedMetrics.iconSize,
+      axis: axis,
+      imposeCrossExtent: false,
     );
 
     if (!item.enabled) {
       content = Opacity(opacity: 0.5, child: content);
+    }
+
+    if (!item.hasTap && onMenuTap == null) {
+      if (item.label != null && item.label!.isNotEmpty) {
+        return Semantics(
+          container: true,
+          label: item.label,
+          child: ExcludeSemantics(child: content),
+        );
+      }
+      return Semantics(explicitChildNodes: true, child: content);
     }
 
     // A sheet item morphs the whole shell, so the group presents it.
@@ -2803,14 +2927,16 @@ class _ClusterItem extends StatelessWidget {
     final onTap = item is GlassBarSheetItem
         ? () => present == null ? item.onPresent(null) : present(item)
         : (onMenuTap ?? item.onTap);
+    final hasLabel = item.label != null && item.label!.isNotEmpty;
 
     return Semantics(
       button: true,
-      label: item.label,
+      enabled: item.enabled ? null : false,
+      label: hasLabel ? item.label : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: interactive ? onTap : null,
-        child: content,
+        child: hasLabel ? ExcludeSemantics(child: content) : content,
       ),
     );
   }

@@ -71,6 +71,71 @@ class _ColorValue extends StatelessWidget {
   }
 }
 
+/// 设置项的值，点开是上游的玻璃菜单，当前值打勾。
+class _Menu<T> extends StatefulWidget {
+  const _Menu({
+    super.key,
+    required this.title,
+    required this.values,
+    required this.selected,
+    required this.label,
+    required this.onSelected,
+    required this.child,
+  });
+
+  final String title;
+  final List<T> values;
+  final T selected;
+  final String Function(T) label;
+  final ValueChanged<T> onSelected;
+  final Widget child;
+
+  @override
+  State<_Menu<T>> createState() => _MenuState<T>();
+}
+
+class _MenuState<T> extends State<_Menu<T>> {
+  final _controller = GlassMenuController();
+
+  /// 整行都能点时，从行的 onTap 调这里。
+  void open() => _controller.open();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final primary = scheme.primary;
+    // Windows 上的玻璃不模糊背后，选项会和下面的字叠在一起，垫一层底色
+    final premium = KanadeGlass.navigationQuality == GlassQuality.premium;
+    return GlassMenu(
+      controller: _controller,
+      settings: premium
+          ? null
+          : KanadeGlass.surfaceSettings(context).copyWith(
+              glassColor: scheme.surfaceContainerHigh.withValues(alpha: 0.85),
+            ),
+      trigger: widget.child,
+      menuSemanticLabel: widget.title,
+      menuWidth: 220,
+      autoAdjustToScreen: true,
+      useRootOverlay: true,
+      quality: KanadeGlass.navigationQuality,
+      items: [
+        for (final v in widget.values)
+          GlassMenuItem(
+            title: widget.label(v),
+            trailing: v == widget.selected
+                ? Icon(Icons.check_rounded, size: 18, color: primary)
+                : null,
+            semanticsChecked: v == widget.selected,
+            onTap: () {
+              if (v != widget.selected) widget.onSelected(v);
+            },
+          ),
+      ],
+    );
+  }
+}
+
 /// 下拉选项平时的样子：灰色的当前值加箭头。
 class _Value extends StatelessWidget {
   const _Value(this.text);

@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart';
+import '../../src/engine/rendering/liquid_glass_render_object.dart'
+    show findEnclosingPassOrigin, isRenderObjectAncestor;
 import '../../src/renderer/glass_backdrop_group.dart';
 import '../../src/renderer/liquid_glass_renderer.dart';
 
@@ -45,7 +47,7 @@ class GlassEffect extends StatefulWidget {
     super.key,
   });
 
-  /// Kanade patch: capture the scope background even with blur 0. Indicators
+  /// [LOCAL PATCH]: capture the scope background even with blur 0. Indicators
   /// always run with blur 0 (AnimatedGlassIndicator forces it) but should
   /// still refract a scope; synthetic glass like the switch thumb keeps the
   /// blur gate.
@@ -98,7 +100,9 @@ class GlassEffect extends StatefulWidget {
   final EdgeInsets clipExpansion;
 
   static ui.FragmentProgram? _cachedProgram;
-  static bool _isPreparing = false;
+
+  // The load in flight, which every [preWarm] call made meanwhile returns.
+  static Future<void>? _preparing;
 
   /// Detects if Impeller rendering engine is active
   static bool get _canUseImpeller => ui.ImageFilter.isShaderFilterSupported;
@@ -120,19 +124,36 @@ class GlassEffect extends StatefulWidget {
     return image;
   }
 
+  /// Whether the interactive indicator shader program is currently cached.
+  @visibleForTesting
+  static bool get isCachedForTesting => _cachedProgram != null;
+
   /// Resets static shader state for testing.
   @visibleForTesting
   static void resetForTesting() {
     _cachedProgram = null;
-    _isPreparing = false;
+    _preparing = null;
     _dummyImage?.dispose();
     _dummyImage = null;
   }
 
   /// Pre-warms the shaders for this effect.
-  static Future<void> preWarm() async {
-    if (_cachedProgram != null || _isPreparing) return;
-    _isPreparing = true;
+  ///
+  /// A call made while the program is loading returns that load, so every
+  /// caller resumes once the program is ready (or has failed to load).
+  static Future<void> preWarm() {
+    if (_cachedProgram != null) return Future<void>.value();
+    if (_preparing case final pending?) return pending;
+    final load = _load();
+    _preparing = load;
+    // _load reports its own errors, so this chain never throws.
+    load.whenComplete(() {
+      if (identical(_preparing, load)) _preparing = null;
+    });
+    return load;
+  }
+
+  static Future<void> _load() async {
     const path =
         'packages/liquid_glass_widgets/shaders/interactive_indicator.frag';
     const testPath = 'shaders/interactive_indicator.frag';
@@ -148,8 +169,6 @@ class GlassEffect extends StatefulWidget {
       _cachedProgram = program;
     } catch (e) {
       debugPrint('[GlassEffect] Pre-warm failed: $e');
-    } finally {
-      _isPreparing = false;
     }
   }
 
@@ -162,7 +181,8 @@ class _GlassEffectState extends State<GlassEffect>
   ui.FragmentShader? _localShader;
   bool _isDisposed = false;
   ui.Image? _backgroundImage;
-  late Ticker _ticker;
+  Ticker? _ticker;
+  bool _observingLifecycle = false;
   Size? _lastCaptureSize;
   Offset? _lastCapturePosition;
   // Web only: guards against overlapping async captures.
@@ -171,31 +191,41 @@ class _GlassEffectState extends State<GlassEffect>
   // current when _captureBackgroundSync / _captureBackgroundAsync runs.
   double _devicePixelRatio = 1.0;
 
+  bool get _needsLocalShader {
+    if (widget.quality == GlassQuality.minimal) return false;
+    // Path B (Impeller + premium) renders via LiquidGlass.withOwnLayer and
+    // never uses interactive_indicator.frag (_localShader).
+    final bool isImpeller = !kIsWeb && GlassEffect._canUseImpeller;
+    if (isImpeller && widget.quality == GlassQuality.premium) return false;
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    // Skip shader init entirely in minimal quality — build() returns early via
-    // the _FrostedFallback path and the shader is never used.
-    if (widget.quality != GlassQuality.minimal) {
+    // Skip shader init when minimal or Impeller-premium — neither path uses
+    // _localShader (interactive_indicator.frag).
+    if (_needsLocalShader) {
       _initShader();
     }
 
-    _ticker = createTicker(_handleTick);
-
-    // Defer ticker update until after first frame to ensure shader is ready
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _updateTicker();
-      }
-    });
+    // Only schedule the post-frame capture check when already interacting or
+    // configured with a background capture source.
+    if (widget.interactionIntensity > 0.01 &&
+        (widget.settings.blur > 0.0 || widget.sampleWithoutBlur)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _updateTicker();
+        }
+      });
+    }
   }
 
   @override
   void didUpdateWidget(covariant GlassEffect oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.quality != widget.quality) {
-      if (_activeShader == null) {
+      if (_needsLocalShader && _activeShader == null) {
         _initShader();
       }
     }
@@ -227,7 +257,7 @@ class _GlassEffectState extends State<GlassEffect>
       case AppLifecycleState.inactive:
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
-        if (_ticker.isActive) _ticker.stop();
+        if (_ticker?.isActive ?? false) _ticker!.stop();
         break;
       case AppLifecycleState.resumed:
         // Restart one frame after resume so surfaceChanged has completed
@@ -251,26 +281,38 @@ class _GlassEffectState extends State<GlassEffect>
     //     glass (e.g. GlassSwitch thumb). Capturing the background would let the
     //     green track bleed through as a dark/tinted frosted overlay, which
     //     contradicts the intended white glass bloom effect.
-    //  Kanade patch: [sampleWithoutBlur] lifts requirement 3 for indicators.
     final bool shouldCapture = widget.interactionIntensity > 0.01 &&
         _effectiveKey != null &&
         (widget.settings.blur > 0.0 || widget.sampleWithoutBlur);
     if (shouldCapture) {
-      if (!_ticker.isActive) {
-        _ticker.start();
-        // debugPrint(
-        //     '[GlassEffect] 📸 Starting capture loop. Intensity: ${widget.interactionIntensity.toStringAsFixed(2)}');
+      if (!_observingLifecycle) {
+        WidgetsBinding.instance.addObserver(this);
+        _observingLifecycle = true;
+      }
+      final ticker = _ticker ??= createTicker(_handleTick);
+      if (!ticker.isActive) {
+        ticker.start();
       }
     } else {
-      if (_ticker.isActive) {
-        _ticker.stop();
+      if (_ticker?.isActive ?? false) {
+        _ticker!.stop();
+        _lastCaptureElapsed = null;
         _backgroundImage?.dispose();
         _backgroundImage = null;
-        // debugPrint(
-        //     '[GlassEffect] 📸 Interaction finished, cleared snapshot.');
       }
     }
   }
+
+  // Minimum interval between periodic re-captures during an active drag when
+  // the background boundary's size and position have not changed (~30 Hz
+  // instead of 120 Hz cuts GPU texture churn by 4×).
+  static const Duration _kMinCaptureInterval = Duration(milliseconds: 33);
+  // Cap captured background texture area at ~1M physical pixels so a
+  // full-screen GlassBackgroundSource on a 3× display does not allocate a
+  // 14 MB RGBA texture every capture; compact bar boundaries stay at full DPR.
+  static const double _kMaxCapturePixels = 1000000.0;
+
+  Duration? _lastCaptureElapsed;
 
   void _handleTick(Duration elapsed) {
     if (_isDisposed) return; // belt-and-suspenders: post-frame callbacks can
@@ -287,18 +329,43 @@ class _GlassEffectState extends State<GlassEffect>
     if (!boundary.hasSize) return;
 
     final currentSize = boundary.size;
-    final currentPos = (key.currentContext?.findRenderObject() as RenderBox?)
-        ?.localToGlobal(Offset.zero);
+    final boundaryBox = key.currentContext?.findRenderObject() as RenderBox?;
+    // Express the capture origin in the same coordinate space as
+    // RenderLiquidGlassLayer.matteTransform (pre-filter subpass space when
+    // inside a RenderTransform with filterQuality != null, such as
+    // CupertinoSheetRoute's ScaleTransition).
+    Offset? currentPos;
+    if (boundaryBox != null) {
+      final selfRo = context.findRenderObject();
+      final filterChild = selfRo != null
+          ? findEnclosingPassOrigin(selfRo)
+          : null;
+      if (filterChild != null &&
+          isRenderObjectAncestor(filterChild, boundaryBox)) {
+        currentPos = boundaryBox.localToGlobal(
+          Offset.zero,
+          ancestor: filterChild,
+        );
+      } else if (filterChild is RenderBox &&
+          filterChild.attached &&
+          filterChild.hasSize) {
+        currentPos = filterChild.globalToLocal(
+          boundaryBox.localToGlobal(Offset.zero),
+        );
+      } else {
+        currentPos = boundaryBox.localToGlobal(Offset.zero);
+      }
+    }
 
-    // Capture on geometry change always; during interaction capture every frame
-    // since toImageSync() is synchronous (no GPU readback, no CPU copy).
     final bool isInteracting = widget.interactionIntensity > 0.05;
-    bool needsCapture = _backgroundImage == null;
-    needsCapture |= _lastCaptureSize != currentSize;
-    needsCapture |= _lastCapturePosition != currentPos;
-    needsCapture |= isInteracting; // every frame during drag — free cost
+    final bool geometryChanged = _backgroundImage == null ||
+        _lastCaptureSize != currentSize ||
+        _lastCapturePosition != currentPos;
+    final bool intervalElapsed = _lastCaptureElapsed == null ||
+        (elapsed - _lastCaptureElapsed!) >= _kMinCaptureInterval;
 
-    if (needsCapture) {
+    if (geometryChanged || (isInteracting && intervalElapsed)) {
+      _lastCaptureElapsed = elapsed;
       _captureBackground(boundary, currentSize, currentPos);
     }
   }
@@ -345,7 +412,11 @@ class _GlassEffectState extends State<GlassEffect>
       // across, eliminating the blocky 3×3 pixel "staircase" aliasing on
       // Retina/3× displays when pixelRatio: 1.0 was used.
       final dpr = _devicePixelRatio;
-      final image = boundary.toImageSync(pixelRatio: dpr);
+      final fullPixels = size.width * size.height * dpr * dpr;
+      final captureDpr = fullPixels > _kMaxCapturePixels
+          ? (dpr * math.sqrt(_kMaxCapturePixels / fullPixels)).clamp(1.0, dpr)
+          : dpr;
+      final image = boundary.toImageSync(pixelRatio: captureDpr);
       // Guard: if the widget was disposed between the toImageSync call and
       // this point (possible during rapid navigation), dispose the image
       // immediately rather than leaking it into a dead State.
@@ -423,8 +494,12 @@ class _GlassEffectState extends State<GlassEffect>
   @override
   void dispose() {
     _isDisposed = true;
-    WidgetsBinding.instance.removeObserver(this);
-    _ticker.dispose();
+    if (_observingLifecycle) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingLifecycle = false;
+    }
+    _ticker?.dispose();
+    _ticker = null;
     // Null backgroundImage BEFORE disposing the shader to break the reference
     // chain: _backgroundImage → render object → engine layer tree → GPU texture.
     // On Mali GPUs, if the shader’s DlRuntimeEffectColorSource retains a
@@ -529,11 +604,24 @@ class _GlassEffectState extends State<GlassEffect>
       // An indicator lies over the glass it moves on, so it stays out of a
       // GlassBackdropGroup the bar may be in: glass in a group can't see
       // the glass of the same group below it.
+      final activeIntensity = widget.interactionIntensity.clamp(0.0, 1.0);
+      // At rest (activeIntensity == 0), skip mounting LiquidGlass.withOwnLayer
+      // so resting controls (e.g. a settings list of switches/sliders) pay zero
+      // Impeller backdrop-filter layer cost until touched.
+      if (activeIntensity <= 0.001) {
+        return widget.child;
+      }
       return GlassBackdropGroup(
         enabled: false,
         child: LiquidGlass.withOwnLayer(
           shape: widget.shape,
-          settings: widget.settings,
+          settings: widget.settings.copyWith(
+            thickness: widget.settings.thickness * activeIntensity,
+            refractiveIndex:
+                1.0 + (widget.settings.refractiveIndex - 1.0) * activeIntensity,
+            rimShade: widget.settings.rimShade * activeIntensity,
+            rimLight: widget.settings.rimLight * activeIntensity,
+          ),
           clipExpansion: widget.clipExpansion,
           captureImage: _backgroundImage,
           captureOriginInScreenSpace: _lastCapturePosition ?? Offset.zero,
@@ -546,51 +634,43 @@ class _GlassEffectState extends State<GlassEffect>
     // 4. Resolve if we can use the high-fidelity refraction shader
     final bool canUseRefraction = effectiveKey != null && !avoidsRefraction;
 
-    // Standard-path structural normalization for interactive_indicator.frag.
-    // The Premium Impeller path renders a real 3D bevel with natural gradient
-    // falloff. The 2D indicator shader draws a flat rim that reads as heavier
-    // at the same parameter values. Scaling these structural params down brings
-    // the pill's visual weight in line with the Premium bevel.
-    //
-    // NOTE: This mirrors the AdaptiveGlass normalization for lightweight_glass.frag
-    // (cards/buttons). Both are intentional Standard-path normalization sites —
-    // each scoped to its own shader's parameter space.
-    // Premium exits above via LiquidGlass.withOwnLayer; this block never runs there.
+    // Callers (AnimatedGlassIndicator, GlassSwitch, GlassSlider) already supply
+    // Standard-calibrated values for rimThickness (~0.47–0.7), ambientRim, and
+    // edgeAlphaMultiplier; clamp rimThickness only if a caller passes a raw
+    // 3D depth value.
     final double effectiveRimThickness = widget.quality == GlassQuality.standard
-        ? widget.rimThickness * 0.35
+        ? widget.rimThickness.clamp(0.35, 1.5)
         : widget.rimThickness;
-    final double effectiveAmbientRim = widget.quality == GlassQuality.standard
-        ? widget.ambientRim * 0.7
-        : widget.ambientRim;
-    final double effectiveEdgeAlpha = widget.quality == GlassQuality.standard
-        ? widget.edgeAlphaMultiplier * 0.7
-        : widget.edgeAlphaMultiplier;
+    final double effectiveAmbientRim = widget.ambientRim;
+    final double effectiveEdgeAlpha = widget.edgeAlphaMultiplier;
 
-    // Normalise LiquidGlassSettings for the Standard path.
-    // The 2D interactive_indicator.frag renders thickness and specular highlights
-    // heavier than the Impeller 3D path at equal parameter values.
-    // Ratios are identical to AdaptiveGlass (thickness × 0.4, lightIntensity × 0.6)
-    // so the visual language stays consistent between static and interactive surfaces.
-    //
-    // NOTE: glassColor.alpha is intentionally NOT normalised here (unlike AdaptiveGlass).
-    // Interactive thumb body opacity is already governed by
-    //   standardBaseAlpha = baseAlphaMultiplier × interactionIntensity
-    // inside the shader — normalising alpha here would double-count it.
+    // Normalise LiquidGlassSettings for the Standard / 2D indicator shader path.
+    // interactive_indicator.frag natively renders uRimLight (cos³ core + tail),
+    // uRimShade (directional contour hairline), uEdgeAbsorption (Beer-Lambert
+    // meniscus bevel), and uLightIntensity (classic directional specular).
+    final base = widget.settings;
+    final activeIntensity = widget.interactionIntensity.clamp(0.0, 1.0);
     final LiquidGlassSettings effectiveSettings;
     if (widget.quality == GlassQuality.standard) {
-      final base = widget.settings;
       effectiveSettings = base.copyWith(
-        // Kanade patch: an arc lens reads thickness as its bevel width, which
+        // [LOCAL PATCH]: an arc lens reads thickness as its bevel width, which
         // must match the premium path, so leave it unscaled.
-        thickness: base.lensModel.index >= GlassLensModel.circularArc.index
+        thickness: base.lensModel == GlassLensModel.circularArc ||
+                base.lensModel == GlassLensModel.circularArcWithDepth
             ? base.effectiveThickness
             : (base.effectiveThickness * 0.4).clamp(0.0, double.infinity),
-        lightIntensity: (base.effectiveLightIntensity * 0.6).clamp(0.0, 10.0),
+        lightIntensity: (base.effectiveLightIntensity * 0.65).clamp(0.0, 10.0),
         ambientStrength: (base.effectiveAmbientStrength * 0.25).clamp(0.0, 1.0),
         glowIntensity: (base.glowIntensity * 0.50).clamp(0.0, 5.0),
+        edgeAbsorption: base.edgeAbsorption,
+        rimShade: base.rimShade * activeIntensity,
+        rimLight: base.rimLight * activeIntensity,
       );
     } else {
-      effectiveSettings = widget.settings;
+      effectiveSettings = base.copyWith(
+        rimShade: base.rimShade * activeIntensity,
+        rimLight: base.rimLight * activeIntensity,
+      );
     }
 
     // Path B: High-Fidelity Refraction Shader (Custom GLSL)
@@ -610,7 +690,6 @@ class _GlassEffectState extends State<GlassEffect>
         backdropLuma: backdropLuma,
         backgroundImage: _backgroundImage,
         backgroundKey: effectiveKey,
-        backdropColor: LiquidGlassScope.backdropColorOf(context),
         devicePixelRatio: View.of(context).devicePixelRatio,
         ambientRim: effectiveAmbientRim,
         baseAlphaMultiplier: widget.baseAlphaMultiplier,
@@ -672,7 +751,6 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
     required this.rimThickness,
     required this.rimSmoothing,
     required this.edgeAbsorption,
-    this.backdropColor,
     this.clipExpansion = EdgeInsets.zero,
     required super.child,
   });
@@ -692,7 +770,6 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
   final double rimThickness;
   final double rimSmoothing;
   final double edgeAbsorption;
-  final Color? backdropColor;
 
   /// Inflation budget matching the parent [AnimatedGlassIndicator._jellyClipExpansion].
   /// The shader drawRect is inflated by this amount so that pixels pushed
@@ -718,7 +795,6 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
       rimThickness: rimThickness,
       rimSmoothing: rimSmoothing,
       edgeAbsorption: edgeAbsorption,
-      backdropColor: backdropColor,
       clipExpansion: clipExpansion,
     );
   }
@@ -744,7 +820,6 @@ class _InteractiveIndicatorEffect extends SingleChildRenderObjectWidget {
       ..rimThickness = rimThickness
       ..rimSmoothing = rimSmoothing
       ..edgeAbsorption = edgeAbsorption
-      ..backdropColor = backdropColor
       ..clipExpansion = clipExpansion;
   }
 }
@@ -766,7 +841,6 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     required double rimThickness,
     required double rimSmoothing,
     required double edgeAbsorption,
-    Color? backdropColor,
     EdgeInsets clipExpansion = EdgeInsets.zero,
   })  : _shader = shader,
         _settings = settings,
@@ -783,7 +857,6 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
         _rimThickness = rimThickness,
         _rimSmoothing = rimSmoothing,
         _edgeAbsorption = edgeAbsorption,
-        _backdropColor = backdropColor,
         _clipExpansion = clipExpansion,
         _cachedLightCos = math.cos(settings.lightAngle),
         _cachedLightSin = -math.sin(settings.lightAngle);
@@ -909,13 +982,6 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  Color? _backdropColor;
-  set backdropColor(Color? value) {
-    if (_backdropColor == value) return;
-    _backdropColor = value;
-    markNeedsPaint();
-  }
-
   EdgeInsets _clipExpansion;
   set clipExpansion(EdgeInsets value) {
     if (_clipExpansion == value) return;
@@ -980,12 +1046,19 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     return _cachedInteractiveFilter!;
   }
 
-  // Reusable ClipPathLayer handle — avoids allocation on every paint frame.
+  // Reusable layer handles and cached pill clip path — avoid allocations on
+  // every paint frame.
   final _clipPathLayerHandle = LayerHandle<ClipPathLayer>();
+  final _backdropLayerHandle = LayerHandle<BackdropFilterLayer>();
+  Path? _cachedPillPath;
+  Size? _cachedPillPathSize;
+  LiquidShape? _cachedPillPathShape;
 
   @override
   void dispose() {
     _clipPathLayerHandle.layer = null;
+    _backdropLayerHandle.layer = null;
+    _cachedPillPath = null;
     super.dispose();
   }
 
@@ -1010,15 +1083,25 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
       // PaintingContext.pushClipPath calls clipPath.shift(offset) internally, so
       // passing `offset & size` here would shift the clip twice — placing it
       // entirely outside the widget's screen bounds whenever offset != zero.
-      final pillPath = _shape.getOuterPath(Offset.zero & size);
+      if (_cachedPillPath == null ||
+          _cachedPillPathSize != size ||
+          _cachedPillPathShape != _shape) {
+        _cachedPillPathSize = size;
+        _cachedPillPathShape = _shape;
+        _cachedPillPath = _shape.getOuterPath(Offset.zero & size);
+      }
+      final pillPath = _cachedPillPath!;
       _clipPathLayerHandle.layer = context.pushClipPath(
         needsCompositing,
         offset,
         Offset.zero & size,
         pillPath,
         (context, offset) {
+          final backdropLayer = (_backdropLayerHandle.layer ??=
+              BackdropFilterLayer())
+            ..filter = filter;
           context.pushLayer(
-            BackdropFilterLayer(filter: filter),
+            backdropLayer,
             (context, offset) {
               _paintGlassContent(context, offset);
             },
@@ -1030,6 +1113,7 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
       );
     } else {
       _clipPathLayerHandle.layer = null;
+      _backdropLayerHandle.layer = null;
       _paintGlassContent(context, offset);
     }
   }
@@ -1047,7 +1131,7 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     final scaleX = matrix[0];
     final scaleY = matrix[5];
 
-    // Kanade patch: only Impeller gives FlutterFragCoord in device pixels,
+    // [LOCAL PATCH]: only Impeller gives FlutterFragCoord in device pixels,
     // where the canvas matrix maps the pill. On Skia it is the local,
     // pre-transform coordinate, so the pill starts at `offset` unscaled. Using
     // the matrix there drifted with the jelly Transform and the sampled labels
@@ -1079,7 +1163,7 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
         // Keep in LOGICAL pixels (don't multiply by DPR)
         bgRelativeOffset = indGlobalPos - bgGlobalPos;
 
-        // Kanade patch: the jelly Transform stretches the pill on screen.
+        // [LOCAL PATCH]: the jelly Transform stretches the pill on screen.
         // Sample the capture at that stretched size, or the text under the
         // lens grows and shrinks with the wobble while dragging.
         final shown =
@@ -1105,15 +1189,9 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
 
     _updateShaderUniforms(
         size, physicalOrigin, uScale, bgRelativeOffset, bgSize);
-    // Kanade patch, slots 37-38: see uBgScale in interactive_indicator.frag.
-    _shader.setFloat(37, bgScale.dx);
-    _shader.setFloat(38, bgScale.dy);
-    // Kanade patch, slots 39-42: see uBackdrop in interactive_indicator.frag.
-    final backdrop = _backdropColor ?? const Color(0x00000000);
-    _shader.setFloat(39, backdrop.r * backdrop.a);
-    _shader.setFloat(40, backdrop.g * backdrop.a);
-    _shader.setFloat(41, backdrop.b * backdrop.a);
-    _shader.setFloat(42, backdrop.a);
+    // [LOCAL PATCH], slots 43-44: see uBgScale in interactive_indicator.frag.
+    _shader.setFloat(43, bgScale.dx);
+    _shader.setFloat(44, bgScale.dy);
 
     // 3. Set Sampler
     final imageToBind = _backgroundImage ?? GlassEffect.dummyImage;
@@ -1214,9 +1292,32 @@ class _RenderInteractiveIndicator extends RenderProxyBox {
     // Passed directly — what the caller sets is what the shader gets.
     _shader.setFloat(index++, _edgeAbsorption.clamp(0.0, 1.0));
 
-    // Kanade patch, slots 34-36: circular-arc lens inputs.
-    _shader.setFloat(index++, _settings.lensModel.index.toDouble());
+    // Slots 34..37: uRimConfig — (rimShade, rimLight, rimShadeEnds, backdropLuma)
+    _shader.setFloat(
+      index++,
+      (_settings.rimShade * _settings.visibility).clamp(0.0, 2.0),
+    );
+    _shader.setFloat(
+      index++,
+      (_settings.rimLight * _settings.visibility).clamp(0.0, 2.0),
+    );
+    _shader.setFloat(index++, _settings.rimShadeEnds.clamp(0.0, 1.0));
+    _shader.setFloat(index++, _backdropLuma.clamp(0.0, 1.0));
+
+    // Slot 38: uFresnelStrength — grazing-angle Fresnel rim strength [0..∞].
+    _shader.setFloat(index++, _settings.fresnelStrength.clamp(0.0, 10.0));
+
+    // [LOCAL PATCH], slots 39-42 (uArcLens): circular-arc lens inputs.
+    _shader.setFloat(
+      index++,
+      switch (_settings.lensModel) {
+        GlassLensModel.circularArc => 1.0,
+        GlassLensModel.circularArcWithDepth => 2.0,
+        _ => 0.0,
+      },
+    );
     _shader.setFloat(index++, _settings.effectiveRefractionAmount);
     _shader.setFloat(index++, _settings.effectiveThickness);
+    _shader.setFloat(index++, 0);
   }
 }

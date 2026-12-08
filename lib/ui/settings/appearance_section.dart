@@ -25,7 +25,7 @@ class _AppearanceSection extends StatefulWidget {
 
 class _AppearanceSectionState extends State<_AppearanceSection> {
   final _themeIconKeys = {for (final m in ThemeMode.values) m: GlobalKey()};
-  final _languageMenu = GlobalKey<GlassDropdownState<String>>();
+  final _languageMenu = GlobalKey<_MenuState<String>>();
 
   /// Windows runner 存的“禁用硬件加速”。
   var _softwareRendering = false;
@@ -101,7 +101,7 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
         _Item(
           icon: Icons.translate,
           title: l.language,
-          value: GlassDropdown<String>(
+          value: _Menu<String>(
             key: _languageMenu,
             title: l.language,
             values: languageCodes,
@@ -119,9 +119,8 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
           title: l.lyricWordByWord,
           hint: l.lyricWordByWordHint,
           onTap: () => lyric.setWordByWord(!lyric.wordByWord),
-          trailing: Switch(
+          trailing: KanadeSwitch(
             value: lyric.wordByWord,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: lyric.setWordByWord,
           ),
         ),
@@ -130,9 +129,8 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
           title: l.lyricRomaji,
           hint: l.lyricRomajiHint,
           onTap: () => lyric.setRomaji(!lyric.romaji),
-          trailing: Switch(
+          trailing: KanadeSwitch(
             value: lyric.romaji,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: lyric.setRomaji,
           ),
         ),
@@ -141,9 +139,8 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
           title: l.lyricTranslation,
           hint: l.lyricTranslationHint,
           onTap: () => lyric.setTranslation(!lyric.translation),
-          trailing: Switch(
+          trailing: KanadeSwitch(
             value: lyric.translation,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: lyric.setTranslation,
           ),
         ),
@@ -181,20 +178,15 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
           title: l.lyricBlur,
           hint: l.lyricBlurHint,
           onTap: () => lyric.setBlur(!lyric.blur),
-          trailing: Switch(
-            value: lyric.blur,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            onChanged: lyric.setBlur,
-          ),
+          trailing: KanadeSwitch(value: lyric.blur, onChanged: lyric.setBlur),
         ),
         _Item(
           icon: Icons.waves_rounded,
           title: l.lyricStagger,
           hint: l.lyricStaggerHint,
           onTap: () => lyric.setStagger(!lyric.stagger),
-          trailing: Switch(
+          trailing: KanadeSwitch(
             value: lyric.stagger,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             onChanged: lyric.setStagger,
           ),
         ),
@@ -204,9 +196,8 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
             title: l.lyricKeepScreenOn,
             hint: l.lyricKeepScreenOnHint,
             onTap: () => lyric.setKeepScreenOn(!lyric.keepScreenOn),
-            trailing: Switch(
+            trailing: KanadeSwitch(
               value: lyric.keepScreenOn,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               onChanged: lyric.setKeepScreenOn,
             ),
           ),
@@ -216,9 +207,8 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
             title: l.softwareRendering,
             hint: l.softwareRenderingHint,
             onTap: () => _setSoftwareRendering(!_softwareRendering),
-            trailing: Switch(
+            trailing: KanadeSwitch(
               value: _softwareRendering,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               onChanged: _setSoftwareRendering,
             ),
           ),

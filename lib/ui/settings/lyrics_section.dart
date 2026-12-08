@@ -4,10 +4,10 @@ const _overlay = MethodChannel('kanade/recognize');
 
 /// 歌词那几行的下拉菜单。
 class _LyricsMenus {
-  final sung = GlobalKey<GlassDropdownState<int>>();
-  final unsung = GlobalKey<GlassDropdownState<int>>();
-  final lines = GlobalKey<GlassDropdownState<bool>>();
-  final align = GlobalKey<GlassDropdownState<LyricsAlign>>();
+  final sung = GlobalKey<_MenuState<int>>();
+  final unsung = GlobalKey<_MenuState<int>>();
+  final lines = GlobalKey<_MenuState<bool>>();
+  final align = GlobalKey<_MenuState<LyricsAlign>>();
 }
 
 /// 第一次打开时还没有悬浮窗权限，直接去系统设置里开。
@@ -58,9 +58,8 @@ List<Widget> _lyricsRows(
       onTap: () => android && lyrics.lyricsVisible && canOverlay == false
           ? _overlay.invokeMethod('openOverlaySettings')
           : setVisible(!lyrics.lyricsVisible),
-      trailing: Switch(
+      trailing: KanadeSwitch(
         value: lyrics.lyricsVisible,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         onChanged: setVisible,
       ),
     ),
@@ -70,9 +69,8 @@ List<Widget> _lyricsRows(
         title: android ? l.floatingLyricsLock : l.desktopLyricsLock,
         hint: android ? l.floatingLyricsLockHint : l.desktopLyricsLockHint,
         onTap: () => lyrics.setLyricsLocked(!lyrics.lyricsLocked),
-        trailing: Switch(
+        trailing: KanadeSwitch(
           value: lyrics.lyricsLocked,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           onChanged: lyrics.setLyricsLocked,
         ),
       ),
@@ -96,7 +94,7 @@ List<Widget> _lyricsRows(
         _Item(
           icon: icon,
           title: title,
-          value: GlassDropdown<int>(
+          value: _Menu<int>(
             key: menu,
             title: title,
             // 自定义颜色不在列表里，不打勾，再点“自定义”也能重新选
@@ -113,7 +111,7 @@ List<Widget> _lyricsRows(
       _Item(
         icon: Icons.view_agenda_outlined,
         title: l.desktopLyricsLines,
-        value: GlassDropdown<bool>(
+        value: _Menu<bool>(
           key: menus.lines,
           title: l.desktopLyricsLines,
           values: const [false, true],
@@ -127,7 +125,7 @@ List<Widget> _lyricsRows(
       _Item(
         icon: Icons.format_align_center_rounded,
         title: l.desktopLyricsAlign,
-        value: GlassDropdown<LyricsAlign>(
+        value: _Menu<LyricsAlign>(
           key: menus.align,
           title: l.desktopLyricsAlign,
           // 单行没有错开，显示成居中
@@ -145,9 +143,8 @@ List<Widget> _lyricsRows(
         icon: Icons.border_color_outlined,
         title: l.desktopLyricsOutline,
         onTap: () => lyrics.setLyricsOutline(!lyrics.lyricsOutline),
-        trailing: Switch(
+        trailing: KanadeSwitch(
           value: lyrics.lyricsOutline,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           onChanged: lyrics.setLyricsOutline,
         ),
       ),

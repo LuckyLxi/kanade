@@ -87,6 +87,8 @@ import '../../types/glass_quality.dart';
 import '../../types/glass_quality_change_reason.dart';
 import '../../utils/glass_quality_adapter.dart';
 
+export '../../utils/glass_quality_adapter.dart' show GlassMeasurementHold;
+
 // ---------------------------------------------------------------------------
 // GlassAdaptiveScopeData — immutable data carried by the InheritedWidget
 // ---------------------------------------------------------------------------
@@ -101,12 +103,29 @@ class GlassAdaptiveScopeData {
     required this.effectiveQuality,
     required this.phase,
     this.frostEnabled = true,
-  });
+    this.minimalOpacity,
+  }) : assert(
+          minimalOpacity == null ||
+              (minimalOpacity >= 0.0 && minimalOpacity <= 1.0),
+          'minimalOpacity must be between 0.0 and 1.0.',
+        );
 
   /// Whether premium glass may draw its frost; `false` while the scope has
   /// stepped down to premium without frost (see
   /// [GlassAdaptiveScope.frostStep]).
   final bool frostEnabled;
+
+  /// Optional minimum frosted tint opacity (`0.0`–`1.0`) enforced when a
+  /// non-clear surface renders at [GlassQuality.minimal].
+  ///
+  /// When non-null, `_FrostedFallback` lifts any non-[GlassBodyMode.clear]
+  /// surface whose resolved `glassColor` alpha is below this floor (including
+  /// widgets with explicit `settings:`), blending against a brightness-matched
+  /// neutral base (`#1C1C1E` dark / `#F8F8F8` light) so dark-mode text never
+  /// white-washes. When null, non-overlay surfaces keep their existing
+  /// translucent default while text-bearing overlays apply a semantic
+  /// legibility floor automatically.
+  final double? minimalOpacity;
 
   /// The current quality ceiling enforced by the scope.
   ///
@@ -153,14 +172,17 @@ class GlassAdaptiveScopeData {
           runtimeType == other.runtimeType &&
           effectiveQuality == other.effectiveQuality &&
           phase == other.phase &&
-          frostEnabled == other.frostEnabled;
+          frostEnabled == other.frostEnabled &&
+          minimalOpacity == other.minimalOpacity;
 
   @override
-  int get hashCode => Object.hash(effectiveQuality, phase, frostEnabled);
+  int get hashCode =>
+      Object.hash(effectiveQuality, phase, frostEnabled, minimalOpacity);
 
   @override
   String toString() => 'GlassAdaptiveScopeData(quality: $effectiveQuality, '
-      'phase: $phase, frostEnabled: $frostEnabled)';
+      'phase: $phase, frostEnabled: $frostEnabled'
+      '${minimalOpacity != null ? ', minimalOpacity: $minimalOpacity' : ''})';
 }
 
 // ---------------------------------------------------------------------------
@@ -281,10 +303,25 @@ class GlassAdaptiveScopeConfig {
     this.warmupPremiumThresholdMs = 20.0,
     this.warmupStandardThresholdMs = 28.0,
     this.frostStep = false,
+    this.minimalOpacity,
     this.onQualityChanged,
     this.onDiagnostic,
     this.debugLogDiagnostics = false,
-  });
+  }) : assert(
+          minimalOpacity == null ||
+              (minimalOpacity >= 0.0 && minimalOpacity <= 1.0),
+          'minimalOpacity must be between 0.0 and 1.0.',
+        );
+
+  /// Optional minimum frosted tint opacity (`0.0`–`1.0`) enforced when a
+  /// non-clear surface degrades to [GlassQuality.minimal].
+  ///
+  /// Applies across all non-[GlassBodyMode.clear] surfaces in the scope
+  /// (including widgets with explicit per-widget `settings:`), using a
+  /// brightness-matched dark/light neutral base so dark-mode surfaces stay
+  /// dark and readable. Defaults to `null` (text-bearing overlays still apply
+  /// an automatic legibility floor at [GlassQuality.minimal]).
+  final double? minimalOpacity;
 
   /// Whether premium steps through premium without frost on its way to and
   /// from standard. Defaults to `false`.
@@ -380,6 +417,7 @@ class GlassAdaptiveScopeConfig {
           warmupPremiumThresholdMs == other.warmupPremiumThresholdMs &&
           warmupStandardThresholdMs == other.warmupStandardThresholdMs &&
           frostStep == other.frostStep &&
+          minimalOpacity == other.minimalOpacity &&
           debugLogDiagnostics == other.debugLogDiagnostics;
 
   @override
@@ -392,6 +430,7 @@ class GlassAdaptiveScopeConfig {
         warmupPremiumThresholdMs,
         warmupStandardThresholdMs,
         frostStep,
+        minimalOpacity,
         debugLogDiagnostics,
       );
 }
@@ -441,11 +480,22 @@ class GlassAdaptiveScope extends StatefulWidget {
     this.warmupPremiumThresholdMs = 20.0,
     this.warmupStandardThresholdMs = 28.0,
     this.frostStep = false,
+    this.minimalOpacity,
     this.onQualityChanged,
     this.onDiagnostic,
     this.debugLogDiagnostics = false,
     super.key,
-  });
+  }) : assert(
+          minimalOpacity == null ||
+              (minimalOpacity >= 0.0 && minimalOpacity <= 1.0),
+          'minimalOpacity must be between 0.0 and 1.0.',
+        );
+
+  /// Optional minimum frosted tint opacity (`0.0`–`1.0`) enforced when a
+  /// non-clear surface renders at [GlassQuality.minimal].
+  ///
+  /// See [GlassAdaptiveScopeConfig.minimalOpacity].
+  final double? minimalOpacity;
 
   /// Whether premium steps through premium without frost on its way to and
   /// from standard. Defaults to `false`.
@@ -460,6 +510,33 @@ class GlassAdaptiveScope extends StatefulWidget {
 
   /// The widget subtree that will have its glass quality automatically managed.
   final Widget child;
+
+  /// Suspends frame measurement for every [GlassAdaptiveScope] until the
+  /// returned hold is released.
+  ///
+  /// Wrap heavy work of your own that competes with the glass for the GPU/CPU,
+  /// so the slowdown is not mistaken for a device that cannot render the glass:
+  ///
+  /// ```dart
+  /// final hold = GlassAdaptiveScope.holdMeasurement();
+  /// try {
+  ///   await heavyWork();
+  /// } finally {
+  ///   hold.release();
+  /// }
+  /// ```
+  static GlassMeasurementHold holdMeasurement() =>
+      GlassQualityAdapter.holdMeasurement();
+
+  /// Whether at least one [holdMeasurement] hold is open.
+  static bool get measurementHeld => GlassQualityAdapter.measurementHeld;
+
+  /// Frames dropped after the last [holdMeasurement] hold is released.
+  /// Default: 120 (about one second at 120 Hz).
+  static int get settleFramesAfterHold =>
+      GlassQualityAdapter.settleFramesAfterHold;
+  static set settleFramesAfterHold(int value) =>
+      GlassQualityAdapter.settleFramesAfterHold = value;
 
   /// The lowest quality tier the scope will ever enforce.
   ///
@@ -605,6 +682,11 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
     _effectiveQuality = widget.initialQuality ??
         GlassQualityAdapter.sessionSettledQuality ??
         widget.maxQuality;
+    _frostEnabled = widget.frostStep &&
+            widget.initialQuality == null &&
+            _effectiveQuality == GlassQuality.premium
+        ? (GlassQualityAdapter.sessionSettledFrostEnabled ?? true)
+        : true;
     _createAdapter();
     WidgetsBinding.instance.addObserver(this);
     _adapter.start();
@@ -630,7 +712,12 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
       _effectiveQuality = widget.initialQuality ??
           GlassQualityAdapter.sessionSettledQuality ??
           widget.maxQuality;
-      _frostEnabled = true;
+      _frostEnabled = widget.frostStep &&
+              oldWidget.frostStep == widget.frostStep &&
+              widget.initialQuality == null &&
+              _effectiveQuality == GlassQuality.premium
+          ? (GlassQualityAdapter.sessionSettledFrostEnabled ?? true)
+          : true;
       _createAdapter();
       _adapter.start();
     }
@@ -713,6 +800,8 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
         if (widget.debugLogDiagnostics) _logDiagnostic(diagnostic);
       }
     });
+    // Ensure the post-frame callback drains even if the screen just went idle.
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
   void _onQualityChanged(GlassQuality from, GlassQuality to) {
@@ -723,13 +812,20 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
     final p95 = _adapter.lastP95Ms;
     final frames = _adapter.lastFramesMeasured;
     final phase = _adapter.phase;
+    // Also snapshot frostEnabled so step-up transitions (standard → premium
+    // with frostStep: true, where the adapter enters premium with frost off
+    // before recovering frost one step later) stay in sync with the scope.
+    final frostEnabled = _adapter.frostEnabled;
 
     // Defer setState to after the next frame draw to avoid causing the very
     // frame drop we are trying to fix. addPostFrameCallback is properly
     // drained in widget tests (unlike scheduleTask).
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      setState(() => _effectiveQuality = to);
+      setState(() {
+        _effectiveQuality = to;
+        _frostEnabled = frostEnabled;
+      });
 
       // Legacy callback — unchanged signature for backward compatibility.
       widget.onQualityChanged?.call(from, to);
@@ -750,6 +846,8 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
         _logDiagnostic(diagnostic);
       }
     });
+    // Ensure the post-frame callback drains even if the screen just went idle.
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
   /// Prints a structured diagnostic block. Always gated on [kDebugMode] —
@@ -793,6 +891,7 @@ class _GlassAdaptiveScopeState extends State<GlassAdaptiveScope>
         effectiveQuality: _effectiveQuality,
         phase: _adapter.phase,
         frostEnabled: _frostEnabled,
+        minimalOpacity: widget.minimalOpacity,
       ),
       child: GlassFrostBudget(
         frostEnabled: _frostEnabled,

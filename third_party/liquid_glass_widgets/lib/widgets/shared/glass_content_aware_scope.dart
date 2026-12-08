@@ -5,7 +5,9 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
+import '../../src/widgets/overlays/modal_theme_capture.dart';
 import '../../theme/glass_theme.dart';
 import '../../theme/glass_theme_data.dart';
 
@@ -126,6 +128,7 @@ class GlassContentAwareScope extends StatefulWidget {
     this.lightToDarkThreshold = 0.6,
     this.darkToLightThreshold = 0.6,
     this.backgroundColor,
+    this.sampleOnFrame = false,
     super.key,
   })  : assert(
           lightToDarkThreshold >= 0.5 && lightToDarkThreshold <= 1.0,
@@ -181,6 +184,14 @@ class GlassContentAwareScope extends StatefulWidget {
   /// null, defaults to white in light mode and black in dark mode.
   final Color? backgroundColor;
 
+  /// When `true`, also samples automatically whenever Flutter draws a frame
+  /// (throttled by [sampleInterval]), catching non-scroll visual changes such
+  /// as playing video, auto-advancing carousels, or animated backgrounds with
+  /// zero idle timers and automatic app-lifecycle pause when backgrounded.
+  ///
+  /// Defaults to `false` (scroll-notification-driven sampling only).
+  final bool sampleOnFrame;
+
   /// The [GlassContentAwareScopeState] from the closest enclosing scope, or
   /// null if there is none.
   ///
@@ -227,14 +238,19 @@ class GlassContentAwareScope extends StatefulWidget {
           final i = (y * width + x) * 4;
           final a = rgba[i + 3] / 255.0;
           if (a < 0.02) {
-            // Unpainted pixel — evaluate as the page background.
+            // Unpainted pixel — evaluate as the page background regardless of
+            // any garbage/unpremultiplied RGB bytes.
             sumR += background.r;
             sumG += background.g;
             sumB += background.b;
           } else {
-            sumR += rgba[i] / 255.0;
-            sumG += rgba[i + 1] / 255.0;
-            sumB += rgba[i + 2] / 255.0;
+            // Premultiplied srcOver compositing over `background` so
+            // semi-transparent overlays blend accurately rather than reading
+            // darker than their composited appearance.
+            final invA = 1.0 - a;
+            sumR += (rgba[i] / 255.0).clamp(0.0, a) + background.r * invA;
+            sumG += (rgba[i + 1] / 255.0).clamp(0.0, a) + background.g * invA;
+            sumB += (rgba[i + 2] / 255.0).clamp(0.0, a) + background.b * invA;
           }
           n++;
         }
@@ -298,13 +314,67 @@ class GlassContentAwareScope extends StatefulWidget {
 /// Custom controls obtain this via [GlassContentAwareScope.maybeOf] and call
 /// [register]; the bars do this internally through
 /// [GlassContentAwareBrightness].
-class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
+class GlassContentAwareScopeState extends State<GlassContentAwareScope>
+    with WidgetsBindingObserver {
   final List<GlassContentAwareSubscription> _subscriptions =
       <GlassContentAwareSubscription>[];
   GlobalKey? _contentKey;
   Timer? _scrollTimer;
   bool _samplePending = false;
   bool _sampling = false;
+  bool _scrollDirty = false;
+  bool _appPaused = false;
+  bool _postFrameArmed = false;
+  Duration _lastFrameSampleTimestamp = Duration.zero;
+  Size? _lastSampleImageSize;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _armNextFrameCallback();
+  }
+
+  void _armNextFrameCallback() {
+    if (!mounted || !widget.sampleOnFrame || _appPaused || _postFrameArmed) {
+      return;
+    }
+    _postFrameArmed = true;
+    SchedulerBinding.instance.addPostFrameCallback(_onPostFrame);
+  }
+
+  void _onPostFrame(Duration timestamp) {
+    _postFrameArmed = false;
+    if (!mounted || !widget.sampleOnFrame || _appPaused) return;
+    // Self-chain without calling scheduleFrame(): fires only when Flutter
+    // naturally draws a frame (0 idle frames/timers) and releases the State
+    // reference immediately on dispose (unlike addPersistentFrameCallback).
+    _armNextFrameCallback();
+    if (_sampling || _subscriptions.isEmpty || _contentKey == null) return;
+    if (timestamp - _lastFrameSampleTimestamp < widget.sampleInterval) return;
+    _lastFrameSampleTimestamp = timestamp;
+    unawaited(_sample());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused = state != AppLifecycleState.resumed;
+    if (_appPaused == paused) return;
+    _appPaused = paused;
+    if (paused) {
+      _scrollTimer?.cancel();
+      _scrollTimer = null;
+    } else {
+      _armNextFrameCallback();
+      if (_subscriptions.isNotEmpty) {
+        requestSample();
+      }
+    }
+  }
+
+  /// Physical dimensions of the most recently captured sampling bitmap.
+  @visibleForTesting
+  Size? get lastSampleImageSize => _lastSampleImageSize;
 
   /// Fraction of a control's height trimmed from the top and bottom before
   /// gridding. Glyphs sit in the vertical middle of a control; edge rows
@@ -312,7 +382,9 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
   static const double _kVerticalInsetFraction = 0.18;
 
   /// Capture downscale target: physical pixels per grid cell edge.
-  static const double _kTargetCellPixels = 16.0;
+  /// 4 px per cell height yields ~32+ pixels per bar voting cell while cutting
+  /// GPU→CPU readback area by ~12–16× compared to 16 px.
+  static const double _kTargetCellPixels = 4.0;
 
   /// Registers a glass control to receive content-aware verdicts.
   ///
@@ -386,13 +458,16 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
 
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification is ScrollStartNotification) {
+      _scrollDirty = true;
       _startScrollSampling();
     } else if (notification is ScrollEndNotification) {
+      _scrollDirty = false;
       _stopScrollSampling();
     } else if (notification is ScrollUpdateNotification ||
         notification is OverscrollNotification) {
       // A Start may have been swallowed (e.g. programmatic jumps) — make
       // sure the sampler runs whenever positions are actually moving.
+      _scrollDirty = true;
       _startScrollSampling();
     }
     return false;
@@ -402,6 +477,7 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
     // Content geometry changed without a scroll (new items, viewport
     // resize). One sample keeps idle verdicts honest; the periodic sampler
     // already covers the scrolling case.
+    _scrollDirty = true;
     if (_scrollTimer == null) requestSample();
     return false;
   }
@@ -411,7 +487,11 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
     requestSample();
     _scrollTimer = Timer.periodic(
       widget.sampleInterval,
-      (_) => unawaited(_sample()),
+      (_) {
+        // Skip redundant GPU→CPU readbacks when the user holds a drag still
+        // without changing scroll offset since the previous sample.
+        if (_scrollDirty) unawaited(_sample());
+      },
     );
   }
 
@@ -426,18 +506,22 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
   @override
   void didUpdateWidget(GlassContentAwareScope oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _armNextFrameCallback();
     if (oldWidget.sampleInterval != widget.sampleInterval &&
         _scrollTimer != null) {
       _scrollTimer!.cancel();
       _scrollTimer = Timer.periodic(
         widget.sampleInterval,
-        (_) => unawaited(_sample()),
+        (_) {
+          if (_scrollDirty && !_appPaused) unawaited(_sample());
+        },
       );
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scrollTimer?.cancel();
     _scrollTimer = null;
     for (final sub in _subscriptions) {
@@ -448,7 +532,7 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
   }
 
   Future<void> _sample() async {
-    if (!mounted || _sampling || _subscriptions.isEmpty) return;
+    if (!mounted || _appPaused || _sampling || _subscriptions.isEmpty) return;
     final boundary = _contentKey?.currentContext?.findRenderObject();
     if (boundary is! RenderRepaintBoundary ||
         !boundary.hasSize ||
@@ -466,11 +550,14 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
     }());
     if (midPaint) return;
     _sampling = true;
+    _scrollDirty = false;
     try {
       // Resolve each registered control's grid cells in boundary-local
-      // coordinates, and the smallest cell height for the downscale factor.
+      // coordinates, the union capture rect, and the smallest cell height for
+      // the downscale factor.
       final work = <(GlassContentAwareSubscription, List<Rect>)>[];
       var minCellExtent = double.infinity;
+      Rect? captureBounds;
       for (final sub in List.of(_subscriptions)) {
         final box = sub._controlBox();
         if (box == null || !box.attached || !box.hasSize) continue;
@@ -484,6 +571,8 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
           rect.bottom - inset,
         ).intersect(Offset.zero & boundary.size);
         if (rect.isEmpty) continue;
+        captureBounds =
+            captureBounds == null ? rect : captureBounds.expandToInclude(rect);
         final cellW = rect.width / sub.gridColumns;
         final cellH = rect.height / sub.gridRows;
         final cells = <Rect>[
@@ -499,15 +588,30 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
         minCellExtent = math.min(minCellExtent, cellH);
         work.add((sub, cells));
       }
-      if (work.isEmpty) return;
+      if (work.isEmpty || captureBounds == null || captureBounds.isEmpty) {
+        return;
+      }
 
-      // Downscale so a cell maps to ~16 physical pixels — enough for a
-      // stable average, cheap enough to read back at scroll rates.
+      // Downscale so a cell maps to ~4 physical pixels and crop strictly to
+      // the union of registered control strips instead of reading back the
+      // entire viewport.
       final pixelRatio =
           (_kTargetCellPixels / math.max(minCellExtent, 1.0)).clamp(0.05, 0.5);
-      final image = await boundary.toImage(pixelRatio: pixelRatio);
+      final ui.Image image;
+      final Offset captureOrigin;
+      if (boundary is _RenderCroppableRepaintBoundary) {
+        image = await boundary.toImageRect(
+          captureBounds,
+          pixelRatio: pixelRatio,
+        );
+        captureOrigin = captureBounds.topLeft;
+      } else {
+        image = await boundary.toImage(pixelRatio: pixelRatio);
+        captureOrigin = Offset.zero;
+      }
       final width = image.width;
       final height = image.height;
+      _lastSampleImageSize = Size(width.toDouble(), height.toDouble());
       final byteData =
           await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       image.dispose();
@@ -524,10 +628,10 @@ class GlassContentAwareScopeState extends State<GlassContentAwareScope> {
         final pixelCells = <Rect>[
           for (final c in cells)
             Rect.fromLTRB(
-              c.left * pixelRatio,
-              c.top * pixelRatio,
-              c.right * pixelRatio,
-              c.bottom * pixelRatio,
+              (c.left - captureOrigin.dx) * pixelRatio,
+              (c.top - captureOrigin.dy) * pixelRatio,
+              (c.right - captureOrigin.dx) * pixelRatio,
+              (c.bottom - captureOrigin.dy) * pixelRatio,
             ),
         ];
         final verdict = GlassContentAwareScope.computeVerdict(
@@ -679,7 +783,26 @@ class _GlassContentAwareContentState extends State<GlassContentAwareContent> {
 
   @override
   Widget build(BuildContext context) {
-    return RepaintBoundary(key: _boundaryKey, child: widget.child);
+    return _CroppableRepaintBoundary(key: _boundaryKey, child: widget.child);
+  }
+}
+
+/// A [RepaintBoundary] subclass whose render object exposes cropped
+/// [OffsetLayer.toImage] captures so [GlassContentAwareScope] only reads back
+/// the control strip union rather than the full viewport.
+class _CroppableRepaintBoundary extends RepaintBoundary {
+  const _CroppableRepaintBoundary({super.key, super.child});
+
+  @override
+  _RenderCroppableRepaintBoundary createRenderObject(BuildContext context) =>
+      _RenderCroppableRepaintBoundary();
+}
+
+class _RenderCroppableRepaintBoundary extends RenderRepaintBoundary {
+  Future<ui.Image> toImageRect(Rect bounds, {double pixelRatio = 1.0}) {
+    assert(!debugNeedsPaint);
+    final offsetLayer = layer! as OffsetLayer;
+    return offsetLayer.toImage(bounds, pixelRatio: pixelRatio);
   }
 }
 
@@ -902,11 +1025,11 @@ class _GlassContentAwareBrightnessState
         Widget result = Builder(
           builder: (inner) => widget.builder(inner, _brightness, t),
         );
-        result = GlassTheme(
+        result = GlassInternalGlassTheme(
           data: baseTheme.copyWith(light: variant, dark: variant),
           child: result,
         );
-        result = CupertinoTheme(
+        result = GlassInternalCupertinoTheme(
           data: CupertinoTheme.of(context)
               .copyWith(brightness: displayBrightness),
           child: result,

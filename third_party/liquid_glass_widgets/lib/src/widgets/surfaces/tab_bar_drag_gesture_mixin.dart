@@ -11,6 +11,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/widgets.dart';
 
 import '../../../utils/draggable_indicator_physics.dart';
+import '../../../utils/glass_spring.dart';
 
 /// Shared drag gesture state and handlers for bottom bar indicators.
 ///
@@ -64,6 +65,48 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
   /// holding a tab shows the labels without switching to it.
   bool get selectsOnRelease => isPlatformViewBackdrop;
 
+  /// Whether the outer tab-bar platter participates in horizontal drag/overdrag
+  /// motion (`false` when interaction scaling is disabled, e.g. `glowOnly` or
+  /// `none`, or on vertical bars).
+  bool get enableBarPlatterMotion => false;
+
+  // ── Measured iOS 27 UITabBar (_UIFlexInteraction) Platter Physics ────────
+
+  /// In-bounds position-damped stretch factor for the outer tab-bar platter.
+  ///
+  /// Calibrated against 60 Hz `_UIFlexInteraction` traces on iOS 27 `UITabBar`
+  /// (`360 × 62 pt` platter): yields `~0.90 pt` shift at 1 tab (`Δx = 86 pt`),
+  /// `~1.78 pt` at 2 tabs (`Δx = 171 pt`), and `~2.60 pt` at 3 tabs
+  /// (`Δx = 257 pt`), held steady while the finger remains down.
+  static const double kPlatterStretch = 0.0108;
+
+  /// Distance resistance factor paired with [kPlatterStretch].
+  static const double kPlatterResistance = 0.0004;
+
+  /// Press-down inflation spring matching iOS 27 `UITabBar` (`320 ms`,
+  /// `bounce = 0.37` → reaches `1.04×` in `~149 ms`, `+7.8%` peak at `~200 ms`,
+  /// settles by `350 ms`).
+  static final SpringDescription kPlatterPressSpring = GlassSpring.snappy(
+    duration: const Duration(milliseconds: 320),
+    extraBounce: 0.22,
+  );
+
+  /// Release settle spring matching iOS 27 `UITabBar` (`360 ms`,
+  /// `bounce = 0.40` → crosses rest at `158 ms`, single `-9.5%` undershoot at
+  /// `225 ms`, settled by `380 ms`).
+  static final SpringDescription kPlatterReleaseSpring = GlassSpring.bouncy(
+    duration: const Duration(milliseconds: 360),
+    extraBounce: 0.10,
+  );
+
+  /// Critically damped `150 ms` tracking spring used while actively dragging.
+  static final SpringDescription kPlatterTrackingSpring = GlassSpring.smooth(
+    duration: const Duration(milliseconds: 150),
+  );
+
+  /// Maximum additional edge-overdrag offset in logical pixels past bar bounds.
+  static const double maxBarSwayPx = 2.0;
+
   // ── Shared state ──────────────────────────────────────────────────────────
 
   /// Stores the target tab index during a hybrid tap (platform view backdrop).
@@ -77,10 +120,6 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
 
   /// True while a horizontal drag gesture is in progress.
   bool tabIsDragging = false;
-
-  /// True while a pointer is physically tracking this bar, including the
-  /// gesture-slop window before Flutter recognizes a horizontal drag.
-  bool tabIsTrackingPointer = false;
 
   /// Bumped to force the interactive [GestureDetector] — and its underlying
   /// framework gesture recognizer — to be torn down and recreated. Used by
@@ -103,28 +142,50 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
   /// Current horizontal alignment of the indicator in the range [-1, 1].
   double tabXAlign = 0.0;
 
-  /// Pointer and indicator origins captured before the drag recognizer wins.
+  /// Additional edge-overdrag offset in logical pixels when the finger is
+  /// pulled past the leading (`< 0`) or trailing (`> width`) bar boundary.
   ///
-  /// Keeping both origins makes the pill follow the pointer's delta instead of
-  /// teleporting its center to the pointer when a drag is first recognized.
-  Offset? _dragStartGlobalPosition;
-  double? _dragStartAlignment;
-
-  /// Lateral sway offset in logical pixels.
+  /// In-bounds horizontal drift (`~0.9–2.6 pt`) is driven continuously by
+  /// `LiquidStretch` (`kPlatterStretch`). When the pointer crosses outside the
+  /// bar bounds, iOS 27 `_UIFlexInteraction` applies a steeper rubber-band
+  /// slope (`~+1.0 to +1.2 pt` at `30 pt` past the edge, bringing total shift
+  /// to `~4.3 pt` on right overdrag and `~-1.8 pt` on left overdrag).
   ///
-  /// Driven by horizontal drag distance — gives the bar body a
-  /// physical response when the interactive pill is dragged left/right,
-  /// mimicking iOS 26 bottom bar behaviour. Animated back to `0.0` via
-  /// a spring when the drag ends or is cancelled.
-  ///
-  /// Maximum magnitude is clamped to [_maxSwayPx].
+  /// Animated back to `0.0` via [kPlatterReleaseSpring] when the drag ends or
+  /// is cancelled. Clamped to `±`[maxBarSwayPx].
   double barSwayOffset = 0.0;
 
-  /// Maximum lateral sway in logical pixels — keeps the effect subtle.
-  static const double _maxSwayPx = 8.0;
+  /// Rubber-band slope applied to pointer excursion beyond `[0, width]`.
+  static const double _overdragScale = 0.048;
 
-  /// Drag distance at which the sway reaches half of [_maxSwayPx].
-  static const double _swayTravelScale = 60.0;
+  /// Non-linear resistance damping extreme excursions beyond `[0, width]`.
+  static const double _overdragResistance = 0.015;
+
+  double _computeEdgeOverdrag(Offset globalPosition) {
+    if (!enableBarPlatterMotion) return 0.0;
+    final renderObject = tabTrackContext.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return 0.0;
+    final local = renderObject.globalToLocal(globalPosition);
+    final pos = tabAxis == Axis.horizontal ? local.dx : local.dy;
+    final extent = tabAxis == Axis.horizontal
+        ? renderObject.size.width
+        : renderObject.size.height;
+    if (extent <= 0) return 0.0;
+
+    final double overdrag;
+    if (pos < 0.0) {
+      overdrag = pos;
+    } else if (pos > extent) {
+      overdrag = pos - extent;
+    } else {
+      return 0.0;
+    }
+
+    final absOver = overdrag.abs();
+    final resisted = absOver / (1.0 + absOver * _overdragResistance);
+    return (overdrag.sign * resisted * _overdragScale)
+        .clamp(-maxBarSwayPx, maxBarSwayPx);
+  }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -165,7 +226,6 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
         setState(() {
           _gestureActive = false;
           tabIsDragging = false;
-          tabIsTrackingPointer = false;
           tabIsDown = false;
           _pendingHybridTabIndex =
               null; // abort any in-flight hybrid tab switch
@@ -209,20 +269,7 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
   /// Call from [didUpdateWidget] when tabIndex or tabCount may have changed.
   void updateTabAlignIfNeeded(int oldTabIndex, int oldTabCount) {
     if (oldTabIndex != tabIndex || oldTabCount != tabCount) {
-      if (mounted) {
-        setState(() {
-          final updatedAlignment = computeTabAlignment(tabIndex);
-          tabXAlign = updatedAlignment;
-
-          // A tap selects on down, while the raw pointer listener has already
-          // captured the previously selected tab as the drag origin. Keep the
-          // origin in sync during the gesture-slop window so a slight move
-          // continues from the newly selected tab instead of jumping back.
-          if (tabIsTrackingPointer && !tabIsDragging) {
-            _dragStartAlignment = updatedAlignment;
-          }
-        });
-      }
+      if (mounted) setState(() => tabXAlign = computeTabAlignment(tabIndex));
     }
   }
 
@@ -272,20 +319,6 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
         direction: tabAxis,
       );
 
-  double _alignmentFromDragGlobalPosition(Offset globalPosition) {
-    final box = tabTrackContext.findRenderObject();
-    if (box is! RenderBox) return tabXAlign;
-    final start = box.globalToLocal(_dragStartGlobalPosition ?? globalPosition);
-    final current = box.globalToLocal(globalPosition);
-    final dragDelta = current - start;
-    return DraggableIndicatorPhysics.getAlignmentFromDragDelta(
-      startAlignment: _dragStartAlignment ?? tabXAlign,
-      delta: tabAxis == Axis.horizontal ? dragDelta.dx : dragDelta.dy,
-      extent: tabAxis == Axis.horizontal ? box.size.width : box.size.height,
-      itemCount: tabCount,
-    );
-  }
-
   // ── Gesture handlers ──────────────────────────────────────────────────────
 
   /// `onPointerDown` (raw Listener) — called before the gesture arena runs.
@@ -306,19 +339,7 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
     setState(() {
       _gestureId++;
       _gestureActive = true;
-      tabIsTrackingPointer = true;
       tabIsDown = true;
-      _dragStartGlobalPosition = position;
-      _dragStartAlignment = tabXAlign;
-    });
-  }
-
-  /// `onPointerMove` (raw Listener) — follows the pointer before the horizontal
-  /// drag recognizer crosses its gesture-slop threshold.
-  void onBarPointerMove(Offset position) {
-    if (!mounted || !_gestureActive) return;
-    setState(() {
-      tabXAlign = _alignmentFromDragGlobalPosition(position);
     });
   }
 
@@ -329,13 +350,12 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
   /// dropped by a PlatformView arena race.
   void onBarPointerUp(Offset position) {
     if (!mounted) return;
-    setState(() {
-      tabIsTrackingPointer = false;
-      if (!tabIsDragging) {
+    if (!tabIsDragging) {
+      setState(() {
         tabIsDown = false;
-        tabXAlign = computeTabAlignment(tabIndex);
-      }
-    });
+        barSwayOffset = 0.0;
+      });
+    }
     recoverIfGestureStuck(position);
   }
 
@@ -345,13 +365,12 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
   /// parent widget takes ownership of the pointer stream.
   void onBarPointerCancel(Offset position) {
     if (!mounted) return;
-    setState(() {
-      tabIsTrackingPointer = false;
-      if (!tabIsDragging) {
+    if (!tabIsDragging) {
+      setState(() {
         tabIsDown = false;
-        tabXAlign = computeTabAlignment(tabIndex);
-      }
-    });
+        barSwayOffset = 0.0;
+      });
+    }
     recoverIfGestureStuck(position);
   }
 
@@ -362,34 +381,28 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
     // onBarPointerDown, which reliably fires alongside this recognizer.
   }
 
-  /// `onHorizontalDragStart` — drag confirmed; preserve the press offset.
+  /// `onHorizontalDragStart` — drag confirmed; lock position to pointer.
   void onBarDragStart(DragStartDetails d) {
     if (!mounted) return;
     setState(() {
       tabIsDragging = true;
-      _dragStartGlobalPosition ??= d.globalPosition;
-      _dragStartAlignment ??= tabXAlign;
-      tabXAlign = _alignmentFromDragGlobalPosition(d.globalPosition);
+      tabXAlign = alignmentFromGlobal(d.globalPosition);
+      barSwayOffset = _computeEdgeOverdrag(d.globalPosition);
     });
   }
 
   /// `onHorizontalDragUpdate` — track pointer during drag.
   ///
-  /// Also updates [barSwayOffset] from the distance dragged, so the bar
-  /// follows the interactive pill with increasing resistance.
+  /// Updates [tabXAlign] for the indicator lens and [barSwayOffset] when the
+  /// pointer is pulled past the bar's leading or trailing edge (matching iOS 27
+  /// `_UIFlexInteraction` edge rubber-banding, while `LiquidStretch` drives
+  /// continuous in-bounds position drift).
   void onBarDragUpdate(DragUpdateDetails d) {
     if (!mounted) return;
     setState(() {
       tabIsDragging = true;
-      tabXAlign = _alignmentFromDragGlobalPosition(d.globalPosition);
-      // kanade：整条栏按拖动距离跟手，越远阻力越大，松手由 SpringBuilder 弹回
-      final start = _dragStartGlobalPosition;
-      if (start != null) {
-        final travel = d.globalPosition - start;
-        final t = (tabAxis == Axis.horizontal ? travel.dx : travel.dy) /
-            _swayTravelScale;
-        barSwayOffset = _maxSwayPx * t / (1 + t.abs());
-      }
+      tabXAlign = alignmentFromGlobal(d.globalPosition);
+      barSwayOffset = _computeEdgeOverdrag(d.globalPosition);
     });
   }
 
@@ -452,10 +465,7 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
     _applyDragResolution(() {
       setState(() {
         tabIsDragging = false;
-        tabIsTrackingPointer = false;
         tabIsDown = false;
-        _dragStartGlobalPosition = null;
-        _dragStartAlignment = null;
         tabXAlign = computeTabAlignment(target);
         barSwayOffset = 0.0; // spring back to center
       });
@@ -473,10 +483,7 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
       _applyDragResolution(() {
         setState(() {
           tabIsDragging = false;
-          tabIsTrackingPointer = false;
           tabIsDown = false;
-          _dragStartGlobalPosition = null;
-          _dragStartAlignment = null;
           tabXAlign = computeTabAlignment(target);
           barSwayOffset = 0.0; // spring back to center
         });
@@ -488,9 +495,6 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
       _applyDragResolution(() {
         setState(() {
           tabIsDown = false;
-          tabIsTrackingPointer = false;
-          _dragStartGlobalPosition = null;
-          _dragStartAlignment = null;
           tabXAlign = computeTabAlignment(tabIndex);
         });
       });
@@ -527,7 +531,6 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
     if (!mounted) return;
     setState(() {
       _gestureActive = false;
-      tabIsTrackingPointer = false;
       tabIsDown = false;
     });
 
@@ -588,7 +591,6 @@ mixin TabDragGestureMixin<T extends StatefulWidget> on State<T> {
       setState(() {
         _gestureActive = false;
         tabIsDragging = false;
-        tabIsTrackingPointer = false;
         tabIsDown = false;
         tabXAlign = computeTabAlignment(target);
         barSwayOffset = 0.0;
