@@ -25,7 +25,11 @@ import 'widgets.dart';
 class DesktopPlayerBar extends StatefulWidget {
   const DesktopPlayerBar({super.key, this.barAnchor});
 
-  static const height = 84.0;
+  static const height = 76.0;
+
+  /// 两侧栏位的宽度。栏变窄时两侧先收，给中间那排播放按钮（约 244）留够地方。
+  static double _sideWidth(BoxConstraints c) =>
+      ((c.maxWidth - 36 - 244) / 2).clamp(0.0, 300.0);
 
   /// 窗口底部那条播放栏的锚点，播放页从这里变形出来。
   static final anchor = newAnchor();
@@ -136,144 +140,146 @@ class _DesktopBarContent extends StatelessWidget {
     );
     final muted = scheme.onSurfaceVariant;
 
-    return Padding(
-      // 两端是半圆，内容往里收一点
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 300,
-            child: Row(
-              children: [
-                // 封面和歌名的点击交给外层播放栏打开播放页，不画水波纹
-                showCover
-                    ? KeyedSubtree(
-                        key: anchor.coverKey,
-                        child: Cover(song.coverUrl, size: 54, radius: 12),
-                      )
-                    : const SizedBox.square(dimension: 54),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
+    return LayoutBuilder(
+      builder: (context, c) => Padding(
+        // 两端是半圆，内容往里收一点
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Row(
+          children: [
+            SizedBox(
+              width: DesktopPlayerBar._sideWidth(c),
+              child: Row(
+                children: [
+                  // 封面和歌名的点击交给外层播放栏打开播放页，不画水波纹
+                  showCover
+                      ? KeyedSubtree(
+                          key: anchor.coverKey,
+                          child: Cover(song.coverUrl, size: 54, radius: 12),
+                        )
+                      : const SizedBox.square(dimension: 54),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          song.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          p.error == null
+                              ? singerNames(song)
+                              : playerErrorText(l, p.error!),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: p.error != null ? scheme.error : muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        song.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
+                      IconButton(
+                        tooltip: switch (p.mode) {
+                          PlayMode.sequence => l.modeSequence,
+                          PlayMode.repeatOne => l.modeRepeatOne,
+                          PlayMode.shuffle => l.modeShuffle,
+                        },
+                        onPressed: p.cycleMode,
+                        icon: Icon(
+                          switch (p.mode) {
+                            PlayMode.sequence => Icons.repeat_rounded,
+                            PlayMode.repeatOne => Icons.repeat_one_rounded,
+                            PlayMode.shuffle => Icons.shuffle_rounded,
+                          },
+                          size: 20,
+                          color: p.mode == PlayMode.sequence
+                              ? muted
+                              : scheme.onSurface,
                         ),
                       ),
-                      Text(
-                        p.error == null
-                            ? singerNames(song)
-                            : playerErrorText(l, p.error!),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: p.error != null ? scheme.error : muted,
+                      IconButton(
+                        onPressed: p.previous,
+                        icon: Icon(
+                          Icons.skip_previous_rounded,
+                          color: scheme.onSurface,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      PlayPauseButton(
+                        dimension: 44,
+                        playing: p.playing,
+                        loading: p.loading || p.buffering,
+                        onPressed: p.toggle,
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        onPressed: p.next,
+                        icon: Icon(
+                          Icons.skip_next_rounded,
+                          color: scheme.onSurface,
+                          size: 26,
+                        ),
+                      ),
+                      // 和左边的播放模式一样宽，播放键落在正中
+                      IconButton(
+                        tooltip: liked ? l.unlike : l.like,
+                        onPressed: () => toggleLike(context, song),
+                        icon: Icon(
+                          liked
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          size: 20,
+                          color: liked ? scheme.primary : muted,
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      tooltip: switch (p.mode) {
-                        PlayMode.sequence => l.modeSequence,
-                        PlayMode.repeatOne => l.modeRepeatOne,
-                        PlayMode.shuffle => l.modeShuffle,
-                      },
-                      onPressed: p.cycleMode,
-                      icon: Icon(
-                        switch (p.mode) {
-                          PlayMode.sequence => Icons.repeat_rounded,
-                          PlayMode.repeatOne => Icons.repeat_one_rounded,
-                          PlayMode.shuffle => Icons.shuffle_rounded,
-                        },
-                        size: 20,
-                        color: p.mode == PlayMode.sequence
-                            ? muted
-                            : scheme.onSurface,
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: p.previous,
-                      icon: Icon(
-                        Icons.skip_previous_rounded,
-                        color: scheme.onSurface,
-                        size: 26,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    PlayPauseButton(
-                      dimension: 44,
-                      playing: p.playing,
-                      loading: p.loading || p.buffering,
-                      onPressed: p.toggle,
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      onPressed: p.next,
-                      icon: Icon(
-                        Icons.skip_next_rounded,
-                        color: scheme.onSurface,
-                        size: 26,
-                      ),
-                    ),
-                    // 和左边的播放模式一样宽，播放键落在正中
-                    IconButton(
-                      tooltip: liked ? l.unlike : l.like,
-                      onPressed: () => toggleLike(context, song),
-                      icon: Icon(
-                        liked
-                            ? Icons.favorite_rounded
-                            : Icons.favorite_border_rounded,
-                        size: 20,
-                        color: liked ? scheme.primary : muted,
-                      ),
-                    ),
-                  ],
-                ),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: const _ProgressRow(),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: 300,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Flexible(
-                  child: KanadeGlass.liveBackdrop(
-                    child: _QualityButton(color: muted),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: const _ProgressRow(),
                   ),
-                ),
-                KanadeGlass.liveBackdrop(
-                  child: DesktopQueueButton(color: muted),
-                ),
-                const SizedBox(width: 4),
-                _VolumeControl(iconColor: muted),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+            SizedBox(
+              width: DesktopPlayerBar._sideWidth(c),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Flexible(
+                    child: KanadeGlass.liveBackdrop(
+                      child: _QualityButton(color: muted),
+                    ),
+                  ),
+                  KanadeGlass.liveBackdrop(
+                    child: DesktopQueueButton(color: muted),
+                  ),
+                  const SizedBox(width: 4),
+                  _VolumeControl(iconColor: muted),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -287,58 +293,60 @@ class _DesktopBarIdle extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final muted = scheme.onSurfaceVariant;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 300,
-            child: Row(
-              children: [
-                const Cover('', size: 54, radius: 12),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    AppLocalizations.of(context).nothingPlaying,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: muted,
+    return LayoutBuilder(
+      builder: (context, c) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Row(
+          children: [
+            SizedBox(
+              width: DesktopPlayerBar._sideWidth(c),
+              child: Row(
+                children: [
+                  const Cover('', size: 54, radius: 12),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      AppLocalizations.of(context).nothingPlaying,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: muted,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const IconButton(
-                  onPressed: null,
-                  icon: Icon(Icons.skip_previous_rounded, size: 26),
-                ),
-                const SizedBox(width: 4),
-                SizedBox.square(
-                  dimension: 44,
-                  child: IconButton.filled(
-                    padding: EdgeInsets.zero,
+            Expanded(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const IconButton(
                     onPressed: null,
-                    icon: Icon(Icons.play_arrow_rounded, color: muted),
+                    icon: Icon(Icons.skip_previous_rounded, size: 26),
                   ),
-                ),
-                const SizedBox(width: 4),
-                const IconButton(
-                  onPressed: null,
-                  icon: Icon(Icons.skip_next_rounded, size: 26),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  SizedBox.square(
+                    dimension: 44,
+                    child: IconButton.filled(
+                      padding: EdgeInsets.zero,
+                      onPressed: null,
+                      icon: Icon(Icons.play_arrow_rounded, color: muted),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const IconButton(
+                    onPressed: null,
+                    icon: Icon(Icons.skip_next_rounded, size: 26),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 300),
-        ],
+            SizedBox(width: DesktopPlayerBar._sideWidth(c)),
+          ],
+        ),
       ),
     );
   }

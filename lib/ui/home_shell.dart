@@ -253,13 +253,20 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
 
     final Widget content;
     if (wide) {
-      // 左侧实心侧栏 + 底部整宽玻璃播放栏，侧栏底部让出播放栏的位置
+      // 左侧实心侧栏通到底，玻璃播放栏在侧栏右边
       const gap = 12.0;
       final padding = MediaQuery.paddingOf(context);
       // 桌面播放栏常驻，还没放过歌时显示空状态
       const barSpace = DesktopPlayerBar.height + gap * 2;
-      // 播放栏和窗口一样宽，提示在整个窗口居中，正好对着中间的播放键
-      _reportChrome(EdgeInsets.only(bottom: padding.bottom + barSpace));
+      const barLeft = gap + DesktopSidebar.width + gap;
+      // 提示在播放栏上方居中，正好对着中间的播放键
+      _reportChrome(
+        EdgeInsets.only(
+          left: barLeft,
+          right: gap,
+          bottom: padding.bottom + barSpace,
+        ),
+      );
       content = Material(
         color: scheme.surface,
         child: KanadeGlass.backdropScope(
@@ -291,7 +298,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                             gap,
                             padding.top + 8,
                             0,
-                            padding.bottom + barSpace,
+                            padding.bottom + gap,
                           ),
                           child: SizedBox(
                             width: DesktopSidebar.width,
@@ -311,7 +318,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                 ),
               ),
               Positioned(
-                left: gap,
+                left: barLeft,
                 right: gap,
                 bottom: gap + padding.bottom,
                 child: const DesktopPlayerBar(),
