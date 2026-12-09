@@ -137,6 +137,40 @@ class GlassEffect extends StatefulWidget {
     _dummyImage = null;
   }
 
+  /// [LOCAL PATCH]: rasterizes the resting draw of the indicator shader (a
+  /// plain shader rect, as a [GlassSwitch] thumb paints), at a whole and at a
+  /// fractional pixel offset. Loading the program alone does not compile its
+  /// GPU draw; on Skia GL the first real draw otherwise links it mid-frame.
+  static Future<void> warmUpRendering() async {
+    await preWarm();
+    final program = _cachedProgram;
+    if (program == null) return;
+    final shader = program.fragmentShader();
+    shader.setImageSampler(0, dummyImage, filterQuality: FilterQuality.medium);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    const size = Size(32, 32);
+    final pixelRatio =
+        ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+    canvas.scale(pixelRatio);
+    for (final offset in [Offset.zero, const Offset(0.25, 0.25)]) {
+      canvas.drawRect(offset & size, Paint()..shader = shader);
+    }
+    final picture = recorder.endRecording();
+    try {
+      final extent = (33 * pixelRatio).ceil();
+      final image = picture.toImageSync(extent, extent);
+      try {
+        await image.toByteData();
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+      shader.dispose();
+    }
+  }
+
   /// Pre-warms the shaders for this effect.
   ///
   /// A call made while the program is loading returns that load, so every

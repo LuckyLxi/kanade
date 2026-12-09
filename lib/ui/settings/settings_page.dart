@@ -25,7 +25,6 @@ import '../foryou_settings_page.dart';
 import '../color_picker_dialog.dart';
 import '../download_actions.dart';
 import '../glass.dart';
-import '../glass_dropdown.dart';
 import '../kanade_dialog.dart';
 import '../lyric_options_sheet.dart';
 import '../smooth_scroll.dart';
@@ -208,7 +207,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
     return Scaffold(
       appBar: AppBar(title: Text(l.settings)),
-      body: GlassDropdown.backdrop(
+      // 下拉菜单在 OverlayPortal 里继承这里：采样共享纹理直接画进窗口的玻璃，
+      // Windows 上第一次打开要现编几个 GL 程序，卡 400ms 以上
+      body: KanadeGlass.liveBackdrop(
         child: LayoutBuilder(
           builder: (context, constraints) {
             _wide = constraints.maxWidth >= _wideWidth;

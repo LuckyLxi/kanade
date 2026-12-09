@@ -112,6 +112,8 @@ class _MenuState<T> extends State<_Menu<T>> {
           ? null
           : KanadeGlass.surfaceSettings(context).copyWith(
               glassColor: scheme.surfaceContainerHigh.withValues(alpha: 0.85),
+              // 设置页用 liveBackdrop，Windows 上菜单直接模糊背后；10 和原来共享纹理的模糊一样
+              blur: Platform.isWindows ? 10 : null,
             ),
       trigger: widget.child,
       menuSemanticLabel: widget.title,

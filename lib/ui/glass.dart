@@ -145,9 +145,11 @@ abstract final class KanadeGlass {
     if (Platform.isWindows) {
       // 窗口首帧完成后再预热实际 GPU 绘制，不只把 shader 文件加载进内存。
       unawaited(
-        WidgetsBinding.instance.waitUntilFirstFrameRasterized.then(
-          (_) => LightweightLiquidGlass.warmUpRendering(),
-        ),
+        WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) async {
+          await LightweightLiquidGlass.warmUpRendering();
+          // 设置页的开关拇指静止时也画这个 shader，第一次进设置页现编要 60ms
+          await GlassEffect.warmUpRendering();
+        }),
       );
     }
   }

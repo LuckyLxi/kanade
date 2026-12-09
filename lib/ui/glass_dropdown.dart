@@ -11,8 +11,6 @@ import 'glass.dart';
 /// 点一下就地长成液态玻璃菜单的选择器，动画和播放页的音质菜单是同一套。
 /// [child] 是平时显示的当前值；展开时它藏起来，玻璃从它的位置长出来，
 /// 选完白色选中块先滑到新的一项，再缩回成新的值。
-///
-/// 页面要用 [GlassDropdown.backdrop] 包住内容，Windows 上玻璃才有东西可折射。
 class GlassDropdown<T> extends StatefulWidget {
   const GlassDropdown({
     super.key,
@@ -31,21 +29,8 @@ class GlassDropdown<T> extends StatefulWidget {
   final ValueChanged<T> onSelected;
   final Widget child;
 
-  /// 菜单后面的模糊。只有菜单在时才截图，平时没有开销。
+  /// 菜单后面的模糊。
   static const _blur = 10.0;
-
-  /// 包住菜单后面的页面内容。
-  static Widget backdrop({required Widget child}) => KanadeGlass.backdropScope(
-    blur: _blur,
-    child: KanadeGlass.backdropSource(
-      child: Builder(
-        builder: (context) => Material(
-          color: Theme.of(context).colorScheme.surface,
-          child: child,
-        ),
-      ),
-    ),
-  );
 
   @override
   State<GlassDropdown<T>> createState() => GlassDropdownState<T>();

@@ -64,6 +64,8 @@ export 'widgets/shared/glass_interaction_silence.dart';
 export 'widgets/shared/inherited_liquid_glass.dart';
 export 'widgets/shared/glass_solid_surface.dart';
 export 'widgets/shared/lightweight_liquid_glass.dart';
+// [LOCAL PATCH]: Kanade warms up the indicator shader at startup.
+export 'widgets/shared/glass_effect.dart' show GlassEffect;
 export 'widgets/shared/glass_snapshot.dart';
 export 'widgets/shared/glass_backdrop_scope.dart'
     show GlassBackdropScope, GlassBackdropSource;
