@@ -28,6 +28,8 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
   /// small and bounded, and recomputing per-frame is not worth the cost. Driven
   /// via [GlassMenuController.setFollowOffset] / [setFollowOffset].
   Offset _followOffset = Offset.zero;
+  final LayerLink _triggerLink = LayerLink();
+  final LayerLink _unlinkedLink = LayerLink();
 
   /// Screen size for clamping and layout. When [GlassMenu.useRootOverlay] is
   /// enabled, reads [MediaQuery] from the root [Overlay] non-dependently via
@@ -553,9 +555,11 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
         // never breaks BackdropFilter or useOwnLayer shaders. Plain widget
         // triggers (Text / Icon) fade via Opacity directly without double-fading.
         final bool useMaterializeForTrigger = widget.triggerBuilder != null;
-        final double triggerLayerOpacity = useMaterializeForTrigger
-            ? (triggerProgress <= 0.001 ? 0.0 : 1.0)
-            : triggerProgress;
+        final double triggerLayerOpacity = _textCloseRunning
+            ? 0.0
+            : useMaterializeForTrigger
+                ? (triggerProgress <= 0.001 ? 0.0 : 1.0)
+                : triggerProgress;
         final double scopeFactor =
             useMaterializeForTrigger ? triggerProgress : 1.0;
         final double glassScopeFactor =
@@ -567,20 +571,22 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
         // splash (~398 ms +1.6% peak) driven continuously through ~550 ms,
         // with widthScale clamped to [0.90, 1.04] so real trigger text and
         // capsule endcaps are never affine-squashed.
+        // 纯文字的关闭由 overlay 里的副本带着回弹，真文字原地不动。
+        final bool triggerMoves = isMorphActive && !_textClose;
         final double residualDecay = _phaseResidualPush != Offset.zero
             ? math.exp(-18.0 * _morphController.phaseElapsedSeconds)
             : 0.0;
-        final double pushDx = isMorphActive
+        final double pushDx = triggerMoves
             ? state.triggerPushDx + _phaseResidualPush.dx * residualDecay
             : 0.0;
-        final double pushDy = isMorphActive
+        final double pushDy = triggerMoves
             ? state.triggerPushDy + _phaseResidualPush.dy * residualDecay
             : 0.0;
         _lastPushOffset = Offset(pushDx, pushDy);
 
         final double impactScale =
-            isMorphActive ? state.triggerImpactScale : 1.0;
-        final double rawWidthScale = (isMorphActive &&
+            triggerMoves ? state.triggerImpactScale : 1.0;
+        final double rawWidthScale = (triggerMoves &&
                 triggerProgress > 0.001 &&
                 !widget.morphFromZero &&
                 tw > th &&
@@ -626,19 +632,22 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
               ? OverlayChildLocation.rootOverlay
               : OverlayChildLocation.nearestOverlay,
           // Trigger — rides parallel ~183 ms catch recoil and wide splash!
-          child: Transform.translate(
-            offset: Offset(pushDx, pushDy),
-            child: Transform.scale(
-              scaleX: triggerScaleX,
-              scaleY: triggerScaleY,
-              alignment: Alignment.center,
-              child: Listener(
-                behavior: HitTestBehavior.translucent,
-                onPointerDown: _handleTriggerPointerDown,
-                onPointerMove: _handleTriggerPointerMove,
-                onPointerUp: _handleTriggerPointerUp,
-                onPointerCancel: _handleTriggerPointerCancel,
-                child: triggerWidget,
+          child: CompositedTransformTarget(
+            link: _triggerLink,
+            child: Transform.translate(
+              offset: Offset(pushDx, pushDy),
+              child: Transform.scale(
+                scaleX: triggerScaleX,
+                scaleY: triggerScaleY,
+                alignment: Alignment.center,
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: _handleTriggerPointerDown,
+                  onPointerMove: _handleTriggerPointerMove,
+                  onPointerUp: _handleTriggerPointerUp,
+                  onPointerCancel: _handleTriggerPointerCancel,
+                  child: triggerWidget,
+                ),
               ),
             ),
           ),
@@ -1748,6 +1757,106 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     widget.onClose?.call();
   }
 
+  // 纯文字触发器的关闭照 FlClash（prism_ui popup.dart 的 dismiss）：菜单缩进
+  // 文字处，文字处的小水滴长成包住文字的胶囊并带着文字上冲再落回，玻璃在
+  // 0.3–0.45 秒淡掉，0.5 秒交回真文字。时间按真实秒数，不随 MorphSpeed 变。
+  static const double _kDismissSeconds = 0.5;
+  static final SpringSimulation _kDroplet = SpringSimulation(
+    SpringDescription.withDampingRatio(mass: 1, stiffness: 165, ratio: 0.8),
+    0,
+    1,
+    0,
+  );
+  static const Interval _kDropletAbsorbed =
+      Interval(0.6, 0.9, curve: Curves.easeInOut);
+  static const Cubic _kGlyphCurve = Cubic(0.25, 0.1, 0.25, 1);
+
+  bool get _textClose =>
+      _morphController.isClosing &&
+      !widget.morphFromZero &&
+      !_morphController.disableAnimations &&
+      widget.triggerBuilder == null &&
+      widget.trigger != null;
+
+  double get _closeSeconds =>
+      _morphController.phaseElapsedSeconds / _morphController.speedMultiplier;
+
+  /// 关闭时真文字先藏起来，由 overlay 里跟着水滴走的副本代替。
+  bool get _textCloseRunning =>
+      _textClose &&
+      _overlayController.isShowing &&
+      _closeSeconds < _kDismissSeconds;
+
+  static double _riseAndFall(double t, double peak, double sharpness) {
+    if (t <= 0) return 0;
+    final x = t / peak;
+    return math.pow(x, sharpness) * math.exp(sharpness * (1 - x));
+  }
+
+  /// [from] 是菜单关闭前的样子，[anchor] 是文字外扩 12×6 的胶囊。
+  ({Rect platter, double radius, Rect droplet}) _textCloseGeometry(
+    Rect from,
+    double fromRadius,
+    Rect anchor,
+  ) {
+    final t = _closeSeconds;
+    // 弹簧最后还在晃，0.4–0.5 秒把它收掉，好让真文字正好接上。
+    final ringing =
+        1 - Curves.easeIn.transform(((t - 0.4) / 0.1).clamp(0.0, 1.0));
+    final progress = 1 + (_kDroplet.x(t) - 1) * ringing;
+    final toCard = from.center.dy - anchor.center.dy;
+    final away = toCard.sign;
+    final dip =
+        math.min(0.21 * toCard.abs(), 22.0) * _riseAndFall(t, 0.072, 2.4);
+    final lift =
+        math.min(0.25 * toCard.abs(), 19.0) * _riseAndFall(t, 0.176, 4.9);
+    final scale = lerpDouble(
+      1,
+      0.41 * anchor.shortestSide / math.max(from.width, from.height),
+      progress,
+    )!;
+    final p = progress.clamp(0.0, 1.0);
+    final beyondW = math.max(0.0, anchor.width - anchor.height) * p;
+    final beyondH = math.max(0.0, anchor.height - anchor.width) * p;
+    final platter = Rect.fromCenter(
+      center: Offset.lerp(from.center, anchor.center, progress)! +
+          Offset(0, away * dip * ringing),
+      width: math.max(0.0, from.width * scale + beyondW),
+      height: math.max(
+        0.0,
+        lerpDouble(from.height, from.width, progress)! * scale + beyondH,
+      ),
+    );
+    final radius = math.max(
+        0.0, lerpDouble(fromRadius, from.width / 2, progress)! * scale);
+    final dropletFrom = Rect.fromCenter(
+      center: Offset.lerp(anchor.center, from.center, 0.25)!,
+      width: anchor.width * 0.25,
+      height: anchor.height * 0.25,
+    );
+    final droplet = Rect.fromCenter(
+      center: Offset.lerp(dropletFrom.center, anchor.center, progress)! -
+          Offset(0, away * lift * ringing),
+      width: lerpDouble(dropletFrom.width, anchor.width, progress)!,
+      height: lerpDouble(dropletFrom.height, anchor.height, progress)!,
+    );
+    return (platter: platter, radius: radius, droplet: droplet);
+  }
+
+  /// 玻璃（菜单和水滴）剩多少：0.3–0.45 秒淡掉。
+  double _textCloseGlass() =>
+      1 -
+      _kDropletAbsorbed
+          .transform((_closeSeconds / _kDismissSeconds).clamp(0.0, 1.0));
+
+  /// 菜单里的选项在头 0.1 秒淡掉。
+  double _textCloseContent() =>
+      1 - Curves.easeOut.transform((_closeSeconds / 0.1).clamp(0.0, 1.0));
+
+  Rect _textCloseAnchor(Offset triggerCenter, double tw, double th) =>
+      Rect.fromCenter(
+          center: triggerCenter, width: tw + 24.0, height: th + 12.0);
+
   /// Single source of truth for the analytical (un-decayed) Blob B geometry
   /// (`rect`, `radius`, and anchor drift) in the current controller phase.
   /// Shared by [_openMenu], [_closeMenu], and [_buildMorphingOverlay] so
@@ -1824,7 +1933,15 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     final Rect baseRect;
     final double baseRadius;
 
-    if (_morphController.isClosing) {
+    if (_textClose) {
+      final geo = _textCloseGeometry(
+        restingRect,
+        widget.menuBorderRadius,
+        _textCloseAnchor(triggerCenter, tw, th),
+      );
+      baseRect = geo.platter;
+      baseRadius = geo.radius;
+    } else if (_morphController.isClosing) {
       final closedGeo = LiquidMorphPhysics.computeClosingTeardropGeometry(
         rawValue: rawValue,
         pathT: state.pathT,
@@ -1957,7 +2074,7 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
       radius: baseRadius,
       anchorDriftX: anchorDriftX,
       anchorDriftY: anchorDriftY,
-      effectivePush: effectivePush,
+      effectivePush: _textClose ? Offset.zero : effectivePush,
     );
   }
 
@@ -2017,7 +2134,9 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     // Once the closing platter has vanished into the trigger (~283 ms), the
     // real trigger widget in the page tree handles the remaining horizontal
     // splash (~400 ms) and recoil settle (~550 ms) with zero overlay overdraw.
-    if (_morphController.isClosing && !state.isPlatterActive) {
+    if (_textClose
+        ? _closeSeconds >= _kDismissSeconds
+        : (_morphController.isClosing && !state.isPlatterActive)) {
       _lastPlatterRect = null;
       _lastPlatterRadius = null;
       _lastContentOpacity = null;
@@ -2091,8 +2210,6 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
         (baseGeo.radius + _platterInterruptRadiusDelta * interruptDecay)
             .clamp(0.0, shortestHalfNow);
 
-    final double triggerRadius =
-        _triggerBorderRadius ?? (_triggerSize!.shortestSide / 2.0);
     final Offset effectivePush = baseGeo.effectivePush;
     final double anchorDriftX = baseGeo.anchorDriftX;
     final double anchorDriftY = baseGeo.anchorDriftY;
@@ -2117,14 +2234,13 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     final double blobAWidthProgress = _morphController.isClosing
         ? _delayedCloseWidthProgress(state.triggerWidthProgress)
         : state.triggerWidthProgress;
+    // 和关闭收尾的胶囊同尺寸：文本外扩 12×6，两头全圆。
     final double blobAWidth =
         lerpDouble(minTriggerSide, tw, blobAWidthProgress)!
-            .clamp(1.0, double.infinity);
-    final double blobAHeight = th.clamp(1.0, double.infinity);
-    final double blobARadius = math.min(
-      triggerRadius,
-      math.min(blobAWidth, blobAHeight) * 0.5,
-    );
+                .clamp(1.0, double.infinity) +
+            24.0;
+    final double blobAHeight = th.clamp(1.0, double.infinity) + 12.0;
+    final double blobARadius = math.min(blobAWidth, blobAHeight) * 0.5;
     final double openAnchorScale = (tw > th * 1.15)
         ? (1.0 - ((clampedValue - 0.25) / 0.35).clamp(0.0, 1.0))
         : (1.0 - (clampedValue / 0.50)).clamp(0.0, 1.0);
@@ -2147,7 +2263,15 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     final double blobAScale = _morphController.isClosing
         ? state.triggerImpactScale * closeBlobAGrow
         : openAnchorScale;
+    final bool textClose = _textClose;
+    final Rect textAnchor = _textCloseAnchor(triggerCenter, tw, th);
+    final Rect? droplet = textClose
+        ? _textCloseGeometry(restingRect, widget.menuBorderRadius, textAnchor)
+            .droplet
+        : null;
+    final double textCloseGlass = textClose ? _textCloseGlass() : 1.0;
     final bool showBlobA = !widget.morphFromZero &&
+        !textClose &&
         (_morphController.isClosing
             ? (isPremium && state.isPlatterActive && closeBlobAGrow > 0.001)
             : openAnchorScale > 0.15);
@@ -2155,178 +2279,239 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     // Close (premium, non-zero origin): drive the metaball bridge directly so the
     // platter and trigger read as one teardrop (see
     // LiquidMorphPhysics.computeCloseBlend); open keeps the controller blend.
-    final double layerBlend =
-        (_morphController.isClosing && !widget.morphFromZero && showBlobA)
+    final double layerBlend = textClose
+        ? 28.0 * math.min(1.0, _closeSeconds / 0.05) * textCloseGlass
+        : (_morphController.isClosing && !widget.morphFromZero && showBlobA)
             ? LiquidMorphPhysics.computeCloseBlend(rawValue: rawValue)
             : state.blend;
 
-    final overlay = Stack(
-      children: [
-        // Invisible full-screen tap-to-close barrier (inactive once closing so
-        // tapping the trigger or another control mid-close responds immediately)
-        if (!_morphController.isClosing &&
-            clampedValue > 0.3 &&
-            widget.showDismissBarrier)
-          Positioned.fill(
-            child: BlockSemantics(
-              child: Semantics(
-                container: true,
-                label: glassCupertinoLocalizationsOf(context).menuDismissLabel,
-                onDismiss: _closeMenu,
-                onTap: _closeMenu,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  excludeFromSemantics: true,
+    // 关闭途中页面还能滑，水滴和文字副本要跟着触发器的实时位置走。
+    final overlay = CompositedTransformFollower(
+      link: textClose ? _triggerLink : _unlinkedLink,
+      showWhenUnlinked: true,
+      offset: textClose ? -_triggerOverlayPosition : Offset.zero,
+      child: Stack(
+        children: [
+          // Invisible full-screen tap-to-close barrier (inactive once closing so
+          // tapping the trigger or another control mid-close responds immediately)
+          if (!_morphController.isClosing &&
+              clampedValue > 0.3 &&
+              widget.showDismissBarrier)
+            Positioned.fill(
+              child: BlockSemantics(
+                child: Semantics(
+                  container: true,
+                  label:
+                      glassCupertinoLocalizationsOf(context).menuDismissLabel,
+                  onDismiss: _closeMenu,
                   onTap: _closeMenu,
-                  child: ShellChromeBarrier(
-                    child: Container(color: const Color(0x00000000)),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    excludeFromSemantics: true,
+                    onTap: _closeMenu,
+                    child: ShellChromeBarrier(
+                      child: Container(color: const Color(0x00000000)),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
 
-        // ── Two-Blob Metaball Morphing (no fractional Opacity over layer!) ──
-        Positioned.fill(
-          child: AdaptiveLiquidGlassLayer(
-            settings: effectiveSettings,
-            quality: effectiveQuality,
-            blendAmount: layerBlend,
-            platformViewBackdrop: widget.platformViewBackdrop,
-            child: Builder(
-              builder: (context) {
-                final blobs = Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    // ─── Blob A: Centered Trigger Morph (MagicMorphView #2) ──
-                    if (showBlobA)
-                      Positioned(
-                        left: triggerCenter.dx -
-                            blobAWidth * 0.5 +
-                            anchorDriftX * (1.0 - openAnchorScale) * 0.5 +
-                            effectivePush.dx,
-                        top: triggerCenter.dy -
-                            blobAHeight * 0.5 +
-                            anchorDriftY * (1.0 - openAnchorScale) * 0.5 +
-                            effectivePush.dy,
-                        child: Transform.scale(
-                          scale: blobAScale,
-                          alignment: Alignment.center,
-                          child: GlassContainer(
-                            useOwnLayer: false,
-                            settings: effectiveSettings,
-                            quality: effectiveQuality,
-                            platformViewBackdrop: widget.platformViewBackdrop,
-                            width: blobAWidth,
-                            height: blobAHeight,
-                            shape: LiquidRoundedSuperellipse(
-                              borderRadius: blobARadius,
+          // ── Two-Blob Metaball Morphing (no fractional Opacity over layer!) ──
+          Positioned.fill(
+            child: AdaptiveLiquidGlassLayer(
+              // Impeller 上单个形状不能调透明度，关闭时玻璃淡出走整层的 visibility。
+              settings: isPremium && textClose
+                  ? effectiveSettings.copyWith(
+                      visibility: effectiveSettings.visibility * textCloseGlass,
+                    )
+                  : effectiveSettings,
+              quality: effectiveQuality,
+              blendAmount: layerBlend,
+              platformViewBackdrop: widget.platformViewBackdrop,
+              child: Builder(
+                builder: (context) {
+                  final blobs = Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      // ─── Blob A: Centered Trigger Morph (MagicMorphView #2) ──
+                      if (showBlobA)
+                        Positioned(
+                          left: triggerCenter.dx -
+                              blobAWidth * 0.5 +
+                              anchorDriftX * (1.0 - openAnchorScale) * 0.5 +
+                              effectivePush.dx,
+                          top: triggerCenter.dy -
+                              blobAHeight * 0.5 +
+                              anchorDriftY * (1.0 - openAnchorScale) * 0.5 +
+                              effectivePush.dy,
+                          child: Transform.scale(
+                            scale: blobAScale,
+                            alignment: Alignment.center,
+                            child: GlassContainer(
+                              useOwnLayer: false,
+                              settings: effectiveSettings,
+                              quality: effectiveQuality,
+                              platformViewBackdrop: widget.platformViewBackdrop,
+                              width: blobAWidth,
+                              height: blobAHeight,
+                              shape: LiquidRoundedSuperellipse(
+                                borderRadius: blobARadius,
+                              ),
                             ),
                           ),
                         ),
-                      ),
 
-                    // ── Blob B: Menu Body ───────────────────────────────────
-                    Positioned(
-                      left: blobBLeft,
-                      top: blobBTop,
-                      child: IgnorePointer(
-                        ignoring: clampedValue < 0.8,
-                        child: _buildMorphingContainer(
-                          state,
-                          clampedValue,
-                          currentWidth,
-                          currentHeight,
-                          currentRadius,
-                          effectiveQuality,
-                          effectiveSettings,
+                      if (droplet != null &&
+                          droplet.width >= 1.0 &&
+                          droplet.height >= 1.0)
+                        Positioned.fromRect(
+                          rect: droplet,
+                          child: GlassMaterializeScope(
+                            glassProgress: textCloseGlass,
+                            contentOpacity: 1.0,
+                            contentSigma: 0.0,
+                            child: GlassContainer(
+                              useOwnLayer: false,
+                              settings: effectiveSettings,
+                              quality: effectiveQuality,
+                              platformViewBackdrop: widget.platformViewBackdrop,
+                              width: droplet.width,
+                              height: droplet.height,
+                              shape: LiquidRoundedSuperellipse(
+                                borderRadius: droplet.shortestSide * 0.5,
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // ── Blob B: Menu Body ───────────────────────────────────
+                      Positioned(
+                        left: blobBLeft,
+                        top: blobBTop,
+                        child: IgnorePointer(
+                          ignoring: clampedValue < 0.8,
+                          child: _buildMorphingContainer(
+                            state,
+                            clampedValue,
+                            currentWidth,
+                            currentHeight,
+                            currentRadius,
+                            effectiveQuality,
+                            effectiveSettings,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                );
+                    ],
+                  );
 
-                // Avoid nesting a duplicate LiquidGlassBlendGroup when
-                // AdaptiveLiquidGlassLayer (premium Impeller) already provides
-                // one, while still providing one for standard quality / tests.
-                final bool needsInnerBlendGroup = useBlendGroup &&
-                    LiquidGlassBlendGroup.maybeOf(context) == null;
-                final Widget blobsGrouped = needsInnerBlendGroup
-                    ? LiquidGlassBlendGroup(
-                        blend: layerBlend,
-                        child: blobs,
-                      )
-                    : blobs;
+                  // Avoid nesting a duplicate LiquidGlassBlendGroup when
+                  // AdaptiveLiquidGlassLayer (premium Impeller) already provides
+                  // one, while still providing one for standard quality / tests.
+                  final bool needsInnerBlendGroup = useBlendGroup &&
+                      LiquidGlassBlendGroup.maybeOf(context) == null;
+                  final Widget blobsGrouped = needsInnerBlendGroup
+                      ? LiquidGlassBlendGroup(
+                          blend: layerBlend,
+                          child: blobs,
+                        )
+                      : blobs;
 
-                // ── Submenu cards ─────────────────────────────────────────
-                final cardsOpacity = _morphController.isClosing
-                    ? (state.contentOpacity * _closeStartContentOpacity)
-                    : 1.0;
-                final double cardCloseScale =
-                    (_morphController.isClosing && menuWidth > 0.0)
-                        ? (currentWidth / menuWidth).clamp(0.20, 1.0)
-                        : 1.0;
-                final Offset blobBCenter = Offset(
-                  blobBLeft + currentWidth * 0.5,
-                  blobBTop + currentHeight * 0.5,
-                );
-                return Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    blobsGrouped,
-                    if (_submenuStack.isNotEmpty && cardsOpacity > 0.001)
-                      for (var i = 0; i < _submenuStack.length; i++)
-                        Builder(
-                          builder: (context) {
-                            final cardRest = _cardFlightRect(i);
-                            final Offset cardPos = _morphController.isClosing
-                                ? (blobBCenter +
-                                    (cardRest.center - restingRect.center) *
-                                        cardCloseScale -
-                                    Offset(
-                                      cardRest.width * 0.5,
-                                      cardRest.height * 0.5,
-                                    ))
-                                : cardRest.topLeft;
-                            final double? cardCloseRadius =
-                                _morphController.isClosing
-                                    ? (currentRadius / cardCloseScale).clamp(
-                                        widget.menuBorderRadius,
-                                        math.min(
-                                              cardRest.width,
-                                              cardRest.height,
-                                            ) *
-                                            0.5,
-                                      )
-                                    : null;
-                            return Positioned(
-                              left: cardPos.dx,
-                              top: cardPos.dy,
-                              child: Transform.scale(
-                                scale: cardCloseScale,
-                                alignment: Alignment.center,
-                                child: IgnorePointer(
-                                  ignoring: clampedValue < 0.8 ||
-                                      _contentMorph.isAnimating,
-                                  child: _buildSubmenuCard(
-                                    i,
-                                    effectiveSettings,
-                                    effectiveQuality,
-                                    rootCloseOpacity: cardsOpacity,
-                                    borderRadiusOverride: cardCloseRadius,
+                  // ── Submenu cards ─────────────────────────────────────────
+                  final cardsOpacity = _morphController.isClosing
+                      ? (state.contentOpacity * _closeStartContentOpacity)
+                      : 1.0;
+                  final double cardCloseScale =
+                      (_morphController.isClosing && menuWidth > 0.0)
+                          ? (currentWidth / menuWidth).clamp(0.20, 1.0)
+                          : 1.0;
+                  final Offset blobBCenter = Offset(
+                    blobBLeft + currentWidth * 0.5,
+                    blobBTop + currentHeight * 0.5,
+                  );
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      blobsGrouped,
+                      if (_submenuStack.isNotEmpty && cardsOpacity > 0.001)
+                        for (var i = 0; i < _submenuStack.length; i++)
+                          Builder(
+                            builder: (context) {
+                              final cardRest = _cardFlightRect(i);
+                              final Offset cardPos = _morphController.isClosing
+                                  ? (blobBCenter +
+                                      (cardRest.center - restingRect.center) *
+                                          cardCloseScale -
+                                      Offset(
+                                        cardRest.width * 0.5,
+                                        cardRest.height * 0.5,
+                                      ))
+                                  : cardRest.topLeft;
+                              final double? cardCloseRadius =
+                                  _morphController.isClosing
+                                      ? (currentRadius / cardCloseScale).clamp(
+                                          widget.menuBorderRadius,
+                                          math.min(
+                                                cardRest.width,
+                                                cardRest.height,
+                                              ) *
+                                              0.5,
+                                        )
+                                      : null;
+                              return Positioned(
+                                left: cardPos.dx,
+                                top: cardPos.dy,
+                                child: Transform.scale(
+                                  scale: cardCloseScale,
+                                  alignment: Alignment.center,
+                                  child: IgnorePointer(
+                                    ignoring: clampedValue < 0.8 ||
+                                        _contentMorph.isAnimating,
+                                    child: _buildSubmenuCard(
+                                      i,
+                                      effectiveSettings,
+                                      effectiveQuality,
+                                      rootCloseOpacity: cardsOpacity,
+                                      borderRadiusOverride: cardCloseRadius,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                  ],
-                );
-              },
+                              );
+                            },
+                          ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
-        ),
-      ],
+
+          if (droplet != null && _textCloseRunning)
+            Positioned.fromRect(
+              rect: Rect.fromCenter(
+                  center: droplet.center, width: tw, height: th),
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Opacity(
+                    opacity: lerpDouble(
+                      0.2,
+                      1.0,
+                      _kGlyphCurve
+                          .transform((_closeSeconds / 0.47).clamp(0.0, 1.0)),
+                    )!,
+                    child: Transform.scale(
+                      scale: droplet.width / textAnchor.width,
+                      child: InheritedTheme.captureAll(
+                        this.context,
+                        widget.trigger!,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
 
     // The non-boundary Semantics(textDirection:) wrapper is load-bearing: it
@@ -2448,7 +2633,9 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     // !state.isPlatterActive (uShapeData[] has no per-shape opacity).
     // state.platterOpacity drives the smooth final dissolve on
     // LightweightLiquidGlass (GlassQuality.standard / Skia) and opaqueColor.
-    final double platterGlassOpacity = state.platterOpacity;
+    final bool textClose = _textClose;
+    final double platterGlassOpacity =
+        textClose ? _textCloseGlass() : state.platterOpacity;
 
     // Open: native reveals the rows late and smeared (resolving over
     // ~130–230 ms), driven by phase time. Reduce Motion / settled states keep
@@ -2481,7 +2668,9 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
             : 0.0)
         : state.contentBlurSigma;
     final double contentOpacityNow = _morphController.isClosing
-        ? (state.contentOpacity * _closeStartContentOpacity).clamp(0.0, 1.0)
+        ? ((textClose ? _textCloseContent() : state.contentOpacity) *
+                _closeStartContentOpacity)
+            .clamp(0.0, 1.0)
         : (_reopenStartContentOpacity != null
             ? lerpDouble(
                 baseOpenOpacity,

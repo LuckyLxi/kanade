@@ -119,6 +119,10 @@ class _MenuState<T> extends State<_Menu<T>> {
       autoAdjustToScreen: true,
       useRootOverlay: true,
       quality: KanadeGlass.navigationQuality,
+      morphSpeed: MorphSpeed.slow,
+      // 最多露出 7 行半（上下内边距 12，行高 44、行距 2），多的滑动，半行提示还能往下滑。
+      maxStackHeight:
+          24 + 7.5 * (MediaQuery.textScalerOf(context).scale(44) + 2),
       items: [
         for (final v in widget.values)
           GlassMenuItem(

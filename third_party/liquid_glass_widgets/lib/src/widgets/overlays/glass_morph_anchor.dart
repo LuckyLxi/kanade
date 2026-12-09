@@ -211,7 +211,7 @@ class _MorphHandback {
   /// Speed-scaled elapsed seconds in the close phase when the droplet landed.
   final double elapsedSeconds;
 
-  /// Active `MorphSpeed` multiplier (`0.65` slow, `1.0` normal, `1.35` fast,
+  /// Active `MorphSpeed` multiplier (`0.8` slow, `1.0` normal, `1.35` fast,
   /// `2.5` instant) so the post-route tail matches the morph speed.
   final double speedMultiplier;
 

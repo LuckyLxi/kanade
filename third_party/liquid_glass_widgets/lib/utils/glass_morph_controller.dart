@@ -14,7 +14,7 @@ export 'liquid_morph_physics.dart' show LiquidMorphState, MorphPhase;
 /// preserve the native iOS 27 damping ratios (`ζ ≈ 0.76` open, `ζ ≈ 0.86`
 /// close platter, plus scaled parallel trigger recoil and width springs).
 enum MorphSpeed {
-  /// Slow, deliberate morph (`0.65×` frequency). Suitable for tutorials.
+  /// Slower, calmer morph (`0.8×` frequency).
   slow,
 
   /// Default iOS 27 native-parity speed (`1.0×` frequency).
@@ -125,7 +125,7 @@ class GlassMorphController extends ChangeNotifier {
     if (_disableAnimations) return 2.5;
     switch (_speed) {
       case MorphSpeed.slow:
-        return 0.65;
+        return 0.8;
       case MorphSpeed.normal:
         return 1.0;
       case MorphSpeed.fast:
@@ -332,17 +332,17 @@ class GlassMorphController extends ChangeNotifier {
     }
     switch (_speed) {
       case MorphSpeed.slow:
-        // 0.65× frequency scaling of normal open/close profiles
+        // 0.8× frequency scaling of normal open/close profiles
         return _isClosing
             ? const SpringDescription(
                 mass: 1.0,
-                stiffness: 137.0,
-                damping: 20.2,
+                stiffness: 207.4,
+                damping: 24.8,
               )
             : const SpringDescription(
                 mass: 1.0,
-                stiffness: 122.0,
-                damping: 16.8,
+                stiffness: 185.0,
+                damping: 20.6,
               );
       case MorphSpeed.normal:
         return _isClosing
@@ -396,7 +396,7 @@ class GlassMorphController extends ChangeNotifier {
   /// `_lastElapsedSeconds` would stay frozen at `0.0` forever, leaving
   /// `phaseElapsedSeconds`-driven curves (row opacity, blur, corner radius,
   /// drift, recoil) stuck at `t = 0` (#522). Ten seconds exceeds every phase
-  /// curve's settle window even at [MorphSpeed.slow] (`0.65×`).
+  /// curve's settle window even at [MorphSpeed.slow] (`0.8×`).
   static const double _kSettledElapsedSeconds = 10.0;
 
   void _runSpring(
