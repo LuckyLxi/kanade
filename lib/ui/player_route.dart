@@ -42,6 +42,9 @@ class PlayerBarAnchor {
   /// 收起的动画快落回播放条时调用一次（见 [PlayerMorph.landAt]），播放条借此接着收缩的势头回弹一下。
   VoidCallback? onLand;
 
+  /// 播放条底下长出来的那一排（[BarFooter]）现在的高度。[rect] 算着它，圆角和歌名不算。
+  double footer = 0;
+
   Rect? get rect => _globalRect(barKey);
   Rect? get coverRect => _globalRect(coverKey);
 
@@ -635,9 +638,13 @@ class _BarMorphState extends State<_BarMorph> {
         // 封面和播放条上的内容只跟着对称那段边距横移，不跟着先铺开的左边
         final margin = PlayerMorph.marginOf(start, size);
         final left = margin * (1 - t);
+        // 底下长出一排按钮时，圆角和歌名还按原来那条的高度
+        final faceHeight =
+            start.height -
+            (anchor == null ? 0 : anchor.footer * anchor.pressScale.value);
         // 全程大圆角，到全屏前的最后一小段才收成直角
         final radius =
-            PlayerMorph.radiusAt(start.shortestSide, t) *
+            PlayerMorph.radiusAt(math.min(start.width, faceHeight), t) *
             ((1 - t) / 0.06).clamp(0.0, 1.0);
         // 播放页在前 30% 里显出来，之后它不透明，底下的玻璃就不用画了
         final pageOpacity = anchor == null
@@ -694,7 +701,7 @@ class _BarMorphState extends State<_BarMorph> {
                 left: start.left - margin + left,
                 top: rect.top,
                 width: start.width,
-                height: start.height,
+                height: faceHeight,
                 child: IgnorePointer(
                   child: Opacity(
                     opacity: 1 - t / 0.18,
@@ -866,10 +873,14 @@ class _RenderGrow extends RenderProxyBox {
   // 长大途中对齐到整像素，和播放条停着时一样；带小数的边缘在 Windows 的 Skia 上走另一份抗锯齿着色器，第一次要现场编译
   double _snap(double v) => (v * _pixelRatio).roundToDouble() / _pixelRatio;
 
+  /// 上一次绘制时自己在屏幕上的位置。排版时不能往上量（祖先里有 FractionalTranslation 时
+  /// debug 下会断言失败，玻璃就长不大），用这一份。
+  Offset? _origin;
+
   /// 长大途中玻璃在屏幕上的位置，和转场层的形状一样（[PlayerMorph.shapeAt]）。
-  /// 播放条长大时自己不挪，排版时量到的上一帧位置也能用。
+  /// 播放条长大时自己不挪，排版时用上一帧的位置也行。
   Rect get _shape {
-    final rest = localToGlobal(Offset.zero) & _restSize;
+    final rest = (_origin ?? localToGlobal(Offset.zero)) & _restSize;
     final pressed = Rect.fromCenter(
       center: rest.center,
       width: rest.width * _scale,
@@ -903,6 +914,7 @@ class _RenderGrow extends RenderProxyBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
+    _origin = localToGlobal(Offset.zero);
     if (child != null) context.paintChild(child!, offset + _shift);
   }
 

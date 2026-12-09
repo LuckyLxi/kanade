@@ -12,6 +12,7 @@ import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
 import '../player/player_controller.dart';
 import '../src/rust/api/types.dart';
+import 'bar_footer.dart';
 import 'glass.dart';
 import 'play_pause_button.dart';
 import 'player_background.dart';
@@ -34,6 +35,8 @@ class MiniPlayer extends StatefulWidget {
     this.barAnchor,
     this.grouped = false,
     this.faceStagger = false,
+    this.footer,
+    this.footerExtent = 0,
   });
 
   static const height = 64.0;
@@ -71,6 +74,10 @@ class MiniPlayer extends StatefulWidget {
 
   /// 歌名和按钮按 [faceOpacity] 错开出现，而不是整块一起淡入淡出。
   final bool faceStagger;
+
+  /// 胶囊底下长出来的一排按钮（见 [BarFooter]），外壳给的矩形已经算上了 [footerExtent]。
+  final Widget? footer;
+  final double footerExtent;
 
   @override
   State<MiniPlayer> createState() => _MiniPlayerState();
@@ -174,8 +181,12 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  void _onPointerDown(PointerDownEvent _) =>
-      _springTo(_pressedScale, _pressSpring);
+  void _onPointerDown(PointerDownEvent e) {
+    // 按底下那排按钮时整条不跟着放大
+    final h = context.size?.height;
+    if (h != null && e.localPosition.dy > h - widget.footerExtent) return;
+    _springTo(_pressedScale, _pressSpring);
+  }
 
   void _release() => _springTo(1, _releaseSpring);
 
@@ -225,6 +236,9 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
     prefetchPlayerArt(context, song);
     final round = widget.round;
     final swipe = touchPlatform && !round;
+    final footer = widget.footer;
+    final footerExtent = footer == null ? 0.0 : widget.footerExtent;
+    _anchor.footer = footerExtent;
     final bar = GestureDetector(
       key: _anchor.barKey,
       behavior: HitTestBehavior.opaque,
@@ -263,7 +277,8 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
         onPointerCancel: (_) => _release(),
         child: LayoutBuilder(
           builder: (context, box) {
-            final w = box.maxWidth, h = box.maxHeight;
+            // h 是胶囊本身（不算底下那排）的高度
+            final w = box.maxWidth, h = box.maxHeight - footerExtent;
             // 胶囊里 40，圆球和导航栏那么高时 46
             final d = lerpDouble(
               MiniPlayer._coverSize,
@@ -271,54 +286,73 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
               ((MiniPlayer.height - h) / 6).clamp(0.0, 1.0),
             )!;
             final face = widget.faceOpacity.clamp(0.0, 1.0);
-            final content = _PressScale(
+            Widget content(bool growing) => _PressScale(
               anchor: _anchor,
               child: Material(
                 type: MaterialType.transparency,
                 child: Stack(
                   children: [
-                    if (widget.faceOpacity > 0)
-                      Positioned(
-                        left: 0,
-                        top: (h - MiniPlayer.height) / 2,
-                        width: widget.capsuleWidth ?? w,
-                        height: MiniPlayer.height,
-                        child: widget.faceStagger
-                            ? _MiniFace(
-                                swipe: _swipe,
-                                armed: _armed,
-                                reveal: face,
-                              )
-                            : Opacity(
-                                opacity: face,
-                                child: _MiniFace(swipe: _swipe, armed: _armed),
+                    // 变形开头歌名和封面由转场层画，这里藏起来；底下那一排自己跟着进度淡出
+                    Positioned.fill(
+                      child: Opacity(
+                        opacity: growing ? 0 : 1,
+                        child: Stack(
+                          children: [
+                            if (widget.faceOpacity > 0)
+                              Positioned(
+                                left: 0,
+                                top: (h - MiniPlayer.height) / 2,
+                                width: widget.capsuleWidth ?? w,
+                                height: MiniPlayer.height,
+                                child: widget.faceStagger
+                                    ? _MiniFace(
+                                        swipe: _swipe,
+                                        armed: _armed,
+                                        reveal: face,
+                                      )
+                                    : Opacity(
+                                        opacity: face,
+                                        child: _MiniFace(
+                                          swipe: _swipe,
+                                          armed: _armed,
+                                        ),
+                                      ),
                               ),
-                      ),
-                    Positioned(
-                      // 封面平时待在左端的半圆里，收成圆时是右边缩进来
-                      left: lerpDouble(
-                        (h - d) / 2 + MiniPlayer._coverNudge,
-                        w - (h + d) / 2,
-                        widget.coverShift,
-                      ),
-                      top: (h - d) / 2,
-                      width: d,
-                      height: d,
-                      child: KeyedSubtree(
-                        key: _anchor.coverKey,
-                        child: Cover(
-                          song.coverUrl,
-                          size: d,
-                          // 胶囊里是圆角方形，收成圆球时跟着变圆，不然四角会被圆球裁掉
-                          radius: lerpDouble(
-                            MiniPlayer._coverRadius,
-                            d / 2,
-                            widget.coverShift,
-                          )!,
-                          keepPrevious: true,
+                            Positioned(
+                              // 封面平时待在左端的半圆里，收成圆时是右边缩进来
+                              left: lerpDouble(
+                                (h - d) / 2 + MiniPlayer._coverNudge,
+                                w - (h + d) / 2,
+                                widget.coverShift,
+                              ),
+                              top: (h - d) / 2,
+                              width: d,
+                              height: d,
+                              child: KeyedSubtree(
+                                key: _anchor.coverKey,
+                                child: Cover(
+                                  song.coverUrl,
+                                  size: d,
+                                  // 胶囊里是圆角方形，收成圆球时跟着变圆，不然四角会被圆球裁掉
+                                  radius: lerpDouble(
+                                    MiniPlayer._coverRadius,
+                                    d / 2,
+                                    widget.coverShift,
+                                  )!,
+                                  keepPrevious: true,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
+                    if (footer != null && footerExtent > 0)
+                      BarFooterSlot(
+                        extent: footerExtent,
+                        anchor: _anchor,
+                        child: footer,
+                      ),
                   ],
                 ),
               ),
@@ -333,10 +367,7 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                     shapeT,
                   ),
                 );
-                final inner = Opacity(
-                  opacity: growing ? 0 : 1,
-                  child: PlayerBarGrowth.pin(content),
-                );
+                final inner = PlayerBarGrowth.pin(content(growing));
                 if (!widget.grouped) {
                   return GlassContainer(
                     useOwnLayer: true,

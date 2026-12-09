@@ -1397,6 +1397,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get selectNone => '取消全选';
 
   @override
+  String likeSongsConfirm(int count) {
+    return '将 $count 首歌加入我喜欢？';
+  }
+
+  @override
+  String unlikeSongsConfirm(int count) {
+    return '将 $count 首歌从我喜欢中移除？';
+  }
+
+  @override
+  String playNextSongsConfirm(int count) {
+    return '将 $count 首歌加到下一首播放？';
+  }
+
+  @override
   String get multiSelect => '多选';
 
   @override

@@ -801,6 +801,30 @@
   },
   "selectAll": "全选",
   "selectNone": "取消全选",
+  "likeSongsConfirm": "将 {count} 首歌加入我喜欢？",
+  "@likeSongsConfirm": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "unlikeSongsConfirm": "将 {count} 首歌从我喜欢中移除？",
+  "@unlikeSongsConfirm": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "playNextSongsConfirm": "将 {count} 首歌加到下一首播放？",
+  "@playNextSongsConfirm": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "multiSelect": "多选",
   "downloadAll": "全部下载",
   "downloadBatchHint": "共 {count} 首，没有这个音质的自动降一档",

@@ -1489,6 +1489,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get selectNone => 'Select none';
 
   @override
+  String likeSongsConfirm(int count) {
+    return 'Add $count songs to Liked?';
+  }
+
+  @override
+  String unlikeSongsConfirm(int count) {
+    return 'Remove $count songs from Liked?';
+  }
+
+  @override
+  String playNextSongsConfirm(int count) {
+    return 'Play $count songs next?';
+  }
+
+  @override
   String get multiSelect => 'Select';
 
   @override

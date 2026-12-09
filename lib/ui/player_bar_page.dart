@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'bar_footer.dart';
 import 'desktop_player_bar.dart';
 import 'glass.dart';
 import 'keyed_route.dart';
@@ -23,15 +24,24 @@ class PlayerBarPage extends StatefulWidget {
   State<PlayerBarPage> createState() => _PlayerBarPageState();
 }
 
-class _PlayerBarPageState extends State<PlayerBarPage> {
+class _PlayerBarPageState extends State<PlayerBarPage>
+    with SingleTickerProviderStateMixin {
   static _PlayerBarPageState? _open;
 
   final _nav = GlobalKey<NavigatorState>();
+  late final _footer = BarFooterMotion(this);
+  late final _observer = _ChangeObserver(_refresh);
+
+  // 回调可能发生在构建或卸载期间，推到这一帧之后
+  void _refresh() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) setState(() {});
+  });
 
   @override
   void initState() {
     super.initState();
     _open = this;
+    BarFooter.current.addListener(_refresh);
   }
 
   /// 从这条播放条打开的播放页里又要进 [route]：收起播放页，在这一层里接着推；
@@ -52,6 +62,8 @@ class _PlayerBarPageState extends State<PlayerBarPage> {
   @override
   void dispose() {
     if (_open == this) _open = null;
+    BarFooter.current.removeListener(_refresh);
+    _footer.dispose();
     super.dispose();
   }
 
@@ -67,15 +79,34 @@ class _PlayerBarPageState extends State<PlayerBarPage> {
     final mq = MediaQuery.of(context);
     final wide = mq.size.width >= 960;
     const gap = 12.0;
-    final barHeight = wide ? DesktopPlayerBar.height : MiniPlayer.height;
+    _footer.sync(BarFooter.of(_nav.currentState));
+    final footerSpace = _footer.on ? BarFooter.height : 0.0;
+    final barHeight =
+        (wide ? DesktopPlayerBar.height : MiniPlayer.height) + footerSpace;
     final barBottom = mq.padding.bottom + (wide ? gap : 8);
     final barSpace = barHeight + (wide ? gap * 2 : 16);
-    final bar = wide
-        ? DesktopPlayerBar(barAnchor: _desktopAnchor)
-        : SizedBox(
-            height: MiniPlayer.height,
-            child: MiniPlayer(barAnchor: _miniAnchor),
-          );
+    final bar = AnimatedBuilder(
+      animation: _footer.controller,
+      builder: (context, _) {
+        final footer = _footer.build(context);
+        final bar = wide
+            ? DesktopPlayerBar(
+                barAnchor: _desktopAnchor,
+                footer: footer,
+                footerExtent: _footer.extent,
+              )
+            : SizedBox(
+                height:
+                    MiniPlayer.height + (footer == null ? 0 : _footer.extent),
+                child: MiniPlayer(
+                  barAnchor: _miniAnchor,
+                  footer: footer,
+                  footerExtent: _footer.extent,
+                ),
+              );
+        return Transform.translate(offset: Offset(0, _footer.sink), child: bar);
+      },
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -113,6 +144,7 @@ class _PlayerBarPageState extends State<PlayerBarPage> {
                     ),
                     child: Navigator(
                       key: _nav,
+                      observers: [_observer],
                       onGenerateInitialRoutes: (_, _) => [widget.first],
                     ),
                   ),
@@ -146,6 +178,29 @@ void pushFromPlayer(BuildContext context, Route<void> route) {
   } else {
     Navigator.of(context).push(PlayerBarPage.route(route));
   }
+}
+
+/// 里面的页面换了就通知，播放条按最上面那页决定底下要不要长出一排按钮。
+class _ChangeObserver extends NavigatorObserver {
+  _ChangeObserver(this.onChanged);
+
+  final VoidCallback onChanged;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      onChanged();
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      onChanged();
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      onChanged();
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
+      onChanged();
 }
 
 class _PlayerBarRoute extends MaterialPageRoute<void> with PlayerCover {

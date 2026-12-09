@@ -10,6 +10,7 @@ import '../auth/auth_controller.dart';
 import '../l10n/app_localizations.dart';
 import '../player/player_controller.dart';
 import '../src/rust/api/types.dart';
+import 'bar_footer.dart';
 import 'desktop_player_bar.dart';
 import 'desktop_sidebar.dart';
 import 'discover_page.dart';
@@ -131,10 +132,12 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
   }
 
   late final _chrome = MobileChromeMotion(this);
+  late final _footer = BarFooterMotion(this);
 
   @override
   void initState() {
     super.initState();
+    BarFooter.current.addListener(_onDepthChanged);
     MiniPlayer.anchor.hidden.addListener(_reportPlayerVisibility);
     DesktopPlayerBar.anchor.hidden.addListener(_reportPlayerVisibility);
     _auth.addListener(_onAuthChanged);
@@ -195,7 +198,9 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     DesktopPlayerBar.anchor.hidden.removeListener(_reportPlayerVisibility);
     _auth.removeListener(_onAuthChanged);
     _downloadsChannel.setMethodCallHandler(null);
+    BarFooter.current.removeListener(_onDepthChanged);
     _chrome.dispose();
+    _footer.dispose();
     super.dispose();
   }
 
@@ -238,6 +243,8 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       (p) => p.current != null,
     );
     _chrome.sync(hasSong: hasSong, nested: _nested);
+    _footer.sync(BarFooter.of(_keys[_tab].currentState));
+    final footerSpace = _footer.on ? BarFooter.height : 0.0;
     final scheme = Theme.of(context).colorScheme;
     final destinations = _destinations(AppLocalizations.of(context));
     final body = _TabSwitcher(
@@ -257,7 +264,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       const gap = 12.0;
       final padding = MediaQuery.paddingOf(context);
       // 桌面播放栏常驻，还没放过歌时显示空状态
-      const barSpace = DesktopPlayerBar.height + gap * 2;
+      final barSpace = DesktopPlayerBar.height + gap * 2 + footerSpace;
       const barLeft = gap + DesktopSidebar.width + gap;
       // 提示在播放栏上方居中，正好对着中间的播放键
       _reportChrome(
@@ -321,7 +328,16 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                 left: barLeft,
                 right: gap,
                 bottom: gap + padding.bottom,
-                child: const DesktopPlayerBar(),
+                child: AnimatedBuilder(
+                  animation: _footer.controller,
+                  builder: (context, _) => Transform.translate(
+                    offset: Offset(0, _footer.sink),
+                    child: DesktopPlayerBar(
+                      footer: _footer.build(context),
+                      footerExtent: _footer.extent,
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -334,7 +350,8 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       final inset =
           navSpace +
           (hasSong ? MiniPlayer.height + MobileChrome.miniGap : 0) +
-          8;
+          8 +
+          footerSpace;
       // 播放条收成导航栏旁边的圆球时，提示只要躲开导航栏
       _reportChrome(
         EdgeInsets.only(
@@ -352,6 +369,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
         onSelect: _select,
         nested: _nested,
         hasSong: hasSong,
+        footer: _footer,
         onExpand: () => setState(() => _chrome.collapsed = false),
       );
       content = Material(

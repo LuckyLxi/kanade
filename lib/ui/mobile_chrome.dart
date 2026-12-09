@@ -7,6 +7,7 @@ import 'package:flutter/physics.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'baked_shadow.dart';
+import 'bar_footer.dart';
 import 'glass.dart';
 import 'mini_player.dart';
 import 'widgets.dart';
@@ -272,10 +273,14 @@ class MobileChrome extends StatelessWidget {
     required this.onSelect,
     required this.nested,
     required this.hasSong,
+    required this.footer,
     required this.onExpand,
   });
 
   final MobileChromeMotion motion;
+
+  /// 二级页面放进播放条底下的那一排（[BarFooter]）；没在放歌时自己是底部一块胶囊。
+  final BarFooterMotion footer;
   final int tab;
   final List<(IconData, IconData, String)> destinations;
   final ValueChanged<int> onSelect;
@@ -396,9 +401,11 @@ class MobileChrome extends StatelessWidget {
     );
     final m = motion;
     return AnimatedBuilder(
-      animation: m.animation,
+      animation: Listenable.merge([m.animation, footer.controller]),
       builder: (context, _) {
         final s = m.shape.value;
+        final footerChild = footer.build(context);
+        final footerExtent = footerChild == null ? 0.0 : footer.extent;
         // 整体进度看上下两条边的平均
         final f = ((m._fuse.top.value + m._fuse.bottom.value) / 2).clamp(
           0.0,
@@ -439,11 +446,17 @@ class MobileChrome extends StatelessWidget {
           screenWidth - 32,
           MiniPlayer.height,
         );
+        // 底下长出一排按钮时往上长高
         final bottom = Rect.fromLTWH(
           16,
-          screenHeight - safeBottom - 8 - MiniPlayer.height,
+          screenHeight -
+              safeBottom -
+              8 -
+              MiniPlayer.height -
+              footerExtent +
+              footer.sink,
           screenWidth - 32,
-          MiniPlayer.height,
+          MiniPlayer.height + footerExtent,
         );
         // 一级页面里的样子（胶囊 / 圆球）→ 融成导航栏那块 → 落成底部胶囊，每条边各走各的
         final start = Rect.lerp(capsule, circle, s)!;
@@ -565,7 +578,35 @@ class MobileChrome extends StatelessWidget {
                     capsuleWidth: capsule.width,
                     grouped: _blendGlass,
                     faceStagger: f > 0.001 || d > 0.001,
+                    footer: footerChild,
+                    footerExtent: footerExtent,
                     onExpand: onExpand,
+                  ),
+                ),
+              ),
+            if (!hasSong && footerChild != null)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: safeBottom + 8,
+                height: footerExtent,
+                child: GlassContainer(
+                  useOwnLayer: !_blendGlass,
+                  settings: _blendGlass
+                      ? null
+                      : KanadeGlass.navigationSettings(context),
+                  quality: KanadeGlass.navigationQuality,
+                  shape: const LiquidRoundedRectangle(
+                    borderRadius: BarFooter.height / 2,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Stack(
+                      children: [
+                        BarFooterSlot(extent: footerExtent, child: footerChild),
+                      ],
+                    ),
                   ),
                 ),
               ),

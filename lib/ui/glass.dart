@@ -415,15 +415,27 @@ class _RenderOutset extends RenderShiftedBox {
 /// 详情页（歌单、专辑）：不要顶栏，左上角浮一颗玻璃返回钮，内容从它下面滚过。
 /// 内容的第一项要自己在顶部留出按钮的高度（[topInset]）。
 class GlassBackScaffold extends StatelessWidget {
-  const GlassBackScaffold({super.key, required this.body});
+  const GlassBackScaffold({
+    super.key,
+    required this.body,
+    this.trailing,
+    this.trailingLabel,
+    this.onTrailing,
+  });
 
   static const topInset = 60.0;
 
   final Widget body;
 
+  /// 右上角和返回钮对称的另一颗玻璃圆钮里的图标，比如多选页的全选。
+  final Widget? trailing;
+  final String? trailingLabel;
+  final VoidCallback? onTrailing;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final trailing = this.trailing;
     return Scaffold(
       body: KanadeGlass.backdropScope(
         child: Stack(
@@ -432,10 +444,11 @@ class GlassBackScaffold extends StatelessWidget {
               child: KanadeGlass.backdropSource(
                 // Only the floating back button samples this source. Keep its
                 // lens/blur margin without copying the whole fullscreen list.
-                captureBounds: (_) => Rect.fromLTWH(
+                // 右上角也有圆钮时截一整条
+                captureBounds: (size) => Rect.fromLTWH(
                   0,
                   0,
-                  112,
+                  trailing == null ? 112 : size.width,
                   MediaQuery.paddingOf(context).top + 112,
                 ),
                 // Material rather than ColoredBox so list tiles in the body keep their ink.
@@ -461,6 +474,19 @@ class GlassBackScaffold extends StatelessWidget {
                 icon: Icon(Icons.arrow_back_rounded, color: scheme.onSurface),
               ),
             ),
+            if (trailing != null)
+              Positioned(
+                right: 16,
+                top: MediaQuery.paddingOf(context).top + 8,
+                child: GlassIconButton(
+                  useOwnLayer: true,
+                  settings: KanadeGlass.navigationSettings(context),
+                  quality: KanadeGlass.navigationQuality,
+                  semanticLabel: trailingLabel,
+                  onPressed: onTrailing,
+                  icon: trailing,
+                ),
+              ),
           ],
         ),
       ),

@@ -2622,6 +2622,24 @@ abstract class AppLocalizations {
   /// **'取消全选'**
   String get selectNone;
 
+  /// No description provided for @likeSongsConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'将 {count} 首歌加入我喜欢？'**
+  String likeSongsConfirm(int count);
+
+  /// No description provided for @unlikeSongsConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'将 {count} 首歌从我喜欢中移除？'**
+  String unlikeSongsConfirm(int count);
+
+  /// No description provided for @playNextSongsConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'将 {count} 首歌加到下一首播放？'**
+  String playNextSongsConfirm(int count);
+
   /// No description provided for @multiSelect.
   ///
   /// In zh, this message translates to:

@@ -10,6 +10,7 @@ import '../library/library_controller.dart';
 import '../player/player_controller.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
+import 'bar_footer.dart';
 import 'desktop_queue_popup.dart';
 import 'glass.dart';
 import 'glass_dropdown.dart';
@@ -23,7 +24,12 @@ import 'widgets.dart';
 /// 桌面底部整宽的玻璃播放栏：左边歌曲信息，中间播放控制和进度，右边队列和音量。
 /// 玻璃里只放普通控件，并且图标颜色要显式给（玻璃层会改写继承的图标颜色）。
 class DesktopPlayerBar extends StatefulWidget {
-  const DesktopPlayerBar({super.key, this.barAnchor});
+  const DesktopPlayerBar({
+    super.key,
+    this.barAnchor,
+    this.footer,
+    this.footerExtent = 0,
+  });
 
   static const height = 76.0;
 
@@ -50,6 +56,10 @@ class DesktopPlayerBar extends StatefulWidget {
   /// 不给就是 [DesktopPlayerBar.anchor]。
   final PlayerBarAnchor? barAnchor;
 
+  /// 栏底下长出来的一排按钮（见 [BarFooter]），栏的高度加上 [footerExtent]。
+  final Widget? footer;
+  final double footerExtent;
+
   @override
   State<DesktopPlayerBar> createState() => _DesktopPlayerBarState();
 }
@@ -65,6 +75,9 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
     final hasSong = context.select<PlayerController, bool>(
       (p) => p.current != null,
     );
+    final footer = widget.footer;
+    final footerExtent = footer == null ? 0.0 : widget.footerExtent;
+    _anchor.footer = footerExtent;
     final bar = GestureDetector(
       key: _anchor.barKey,
       // 栏里的空白处也要接住点击，不能漏到下面的列表上
@@ -78,7 +91,7 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
           : null,
       onVerticalDragCancel: hasSong ? () => _drag.end(context, 0) : null,
       child: SizedBox(
-        height: DesktopPlayerBar.height,
+        height: DesktopPlayerBar.height + footerExtent,
         // 变形开头玻璃跟着长成播放页的形状，栏里的内容这时由转场层画
         child: PlayerBarGrowth(
           anchor: _anchor,
@@ -93,14 +106,33 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar>
               ),
             ),
             clipBehavior: Clip.antiAlias,
-            child: Opacity(
-              opacity: growing ? 0 : 1,
-              child: PlayerBarGrowth.pin(
-                Material(
-                  type: MaterialType.transparency,
-                  child: hasSong
-                      ? _DesktopBarContent(anchor: _anchor, showCover: true)
-                      : const _DesktopBarIdle(),
+            child: PlayerBarGrowth.pin(
+              Material(
+                type: MaterialType.transparency,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 0,
+                      height: DesktopPlayerBar.height,
+                      child: Opacity(
+                        opacity: growing ? 0 : 1,
+                        child: hasSong
+                            ? _DesktopBarContent(
+                                anchor: _anchor,
+                                showCover: true,
+                              )
+                            : const _DesktopBarIdle(),
+                      ),
+                    ),
+                    if (footer != null && footerExtent > 0)
+                      BarFooterSlot(
+                        extent: footerExtent,
+                        anchor: _anchor,
+                        child: footer,
+                      ),
+                  ],
                 ),
               ),
             ),
