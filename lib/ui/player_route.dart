@@ -101,6 +101,36 @@ mixin PlayerMorph {
   static double radiusAt(double barShortestSide, double t) =>
       lerpDouble(barShortestSide / 2, 38, t)!;
 
+  /// 形状在进度 [t] 时在屏幕上的位置，从播放条 [start] 走向全屏。
+  /// 播放条左边比右边让得多（Windows 上让出侧栏）时，多出来那段在 [_leadUntil] 前铺开，
+  /// 不然播放页显出来时左边一直被形状切着。起步和别的边一样快，之后再追上去：
+  /// 一开始就抢先的话，弹簧开头最快，这段会挤进一两帧里猛地甩出去；
+  /// 追得太急（铺开那段太短）快速拖动时左边每帧跳得远，看着一段一段的。
+  static Rect shapeAt(Rect start, Size screen, double t) {
+    final rect = Rect.lerp(start, Offset.zero & screen, t)!;
+    final extra = start.left - marginOf(start, screen);
+    if (extra <= 0) return rect;
+    final s = (t / _leadUntil).clamp(0.0, 1.0);
+    // 三次 Hermite：从 1 降到 0，起点斜率和匀速走的边一样，终点停稳
+    final left =
+        2 * s * s * s -
+        3 * s * s +
+        1 -
+        _leadUntil * (s * s * s - 2 * s * s + s);
+    return Rect.fromLTRB(
+      rect.left - extra * (1 - t) + extra * left,
+      rect.top,
+      rect.right,
+      rect.bottom,
+    );
+  }
+
+  static const _leadUntil = 0.85;
+
+  /// 播放条两边对称的那段边距，形状的左边除去先铺开的部分就按它匀速走。
+  static double marginOf(Rect start, Size screen) =>
+      math.min(start.left, screen.width - start.right);
+
   /// 进度变化时调用：开头这段让播放条的玻璃跟着长。
   void syncGrowing() {
     final a = anchor;
@@ -545,10 +575,18 @@ class _BarMorphState extends State<_BarMorph> {
   /// 封面落到播放页位置时的进度，之后钉在播放页上跟着走。
   static const _coverSettle = 0.84;
 
-  /// 飞行封面在进度 [t] 时相对形状左上角的位置：从它在播放条里的位置过渡到它在播放页里的位置。
+  /// 飞行封面在进度 [t] 时相对形状顶边的位置：从它在播放条里的位置过渡到它在播放页里的位置。
   /// 封面贴着形状底边长大，一开始就慢慢往上挪，越往后挪得越多，到 [_coverSettle] 正好落到 [art]；
-  /// 大小先快后慢，横向居中比大小再快一点。[from] 是封面在屏幕上的位置，[start] 是播放条。
-  static Rect _coverRect(Rect from, Rect start, Rect full, Rect art, double t) {
+  /// 大小先快后慢，横向居中比大小再快一点。[from] 是封面在屏幕上的位置，[start] 是播放条，
+  /// 横坐标相对屏幕左边再让出 [margin]（见 [PlayerMorph.marginOf]）。
+  static Rect _coverRect(
+    Rect from,
+    Rect start,
+    double margin,
+    Rect full,
+    Rect art,
+    double t,
+  ) {
     if (t >= _coverSettle) return art;
     final u = t / _coverSettle;
     final height = lerpDouble(start.height, full.height, t)!;
@@ -556,7 +594,7 @@ class _BarMorphState extends State<_BarMorph> {
     final grow = 1 - math.pow(1 - u, 1.7).toDouble();
     final size = Size.lerp(from.size, art.size, grow)!;
     final centerX = lerpDouble(
-      from.center.dx - start.left,
+      from.center.dx - margin,
       art.center.dx,
       1 - math.pow(1 - u, 2.2).toDouble(),
     )!;
@@ -593,7 +631,10 @@ class _BarMorphState extends State<_BarMorph> {
             Rect.fromLTWH(16, size.height, size.width - 32, 64);
         morph.travel = math.max(160, start.top);
         final t = morph.progress;
-        final rect = Rect.lerp(start, full, t)!;
+        final rect = PlayerMorph.shapeAt(start, size, t);
+        // 封面和播放条上的内容只跟着对称那段边距横移，不跟着先铺开的左边
+        final margin = PlayerMorph.marginOf(start, size);
+        final left = margin * (1 - t);
         // 全程大圆角，到全屏前的最后一小段才收成直角
         final radius =
             PlayerMorph.radiusAt(start.shortestSide, t) *
@@ -625,16 +666,17 @@ class _BarMorphState extends State<_BarMorph> {
                   fit: StackFit.expand,
                   children: [
                     Opacity(opacity: pageOpacity, child: page),
-                    // 这一层已经跟着形状的顶边平移，横向再补上形状的左边；封面始终在形状里面，也被形状裁住
+                    // 这一层已经跟着形状的顶边平移，横向再补上 [left]；封面始终在形状里面，也被形状裁住
                     if (from != null)
                       Positioned.fromRect(
                         rect: _coverRect(
                           from,
                           start,
+                          margin,
                           full,
-                          art ?? from.shift(-start.topLeft),
+                          art ?? from.shift(Offset(-margin, -start.top)),
                           t,
-                        ).translate(rect.left, 0),
+                        ).translate(left, 0),
                         child: IgnorePointer(
                           child: _FlyingCover(
                             radius: lerpDouble(anchor!.coverRadius, 14, t)!,
@@ -649,7 +691,7 @@ class _BarMorphState extends State<_BarMorph> {
             // 播放条上的歌名和按钮跟着顶边走，很快淡掉
             if (anchor != null && t < 0.18)
               Positioned(
-                left: rect.left,
+                left: start.left - margin + left,
                 top: rect.top,
                 width: start.width,
                 height: start.height,
@@ -824,10 +866,21 @@ class _RenderGrow extends RenderProxyBox {
   // 长大途中对齐到整像素，和播放条停着时一样；带小数的边缘在 Windows 的 Skia 上走另一份抗锯齿着色器，第一次要现场编译
   double _snap(double v) => (v * _pixelRatio).roundToDouble() / _pixelRatio;
 
+  /// 长大途中玻璃在屏幕上的位置，和转场层的形状一样（[PlayerMorph.shapeAt]）。
+  /// 播放条长大时自己不挪，排版时量到的上一帧位置也能用。
+  Rect get _shape {
+    final rest = localToGlobal(Offset.zero) & _restSize;
+    final pressed = Rect.fromCenter(
+      center: rest.center,
+      width: rest.width * _scale,
+      height: rest.height * _scale,
+    );
+    return PlayerMorph.shapeAt(pressed, _screen, _t);
+  }
+
   Offset get _shift {
     if (_rest) return Offset.zero;
-    final pressed = -_restSize.bottomRight(Offset.zero) * ((_scale - 1) / 2);
-    final shift = pressed * (1 - _t) - localToGlobal(Offset.zero) * _t;
+    final shift = _shape.topLeft - localToGlobal(Offset.zero);
     return Offset(_snap(shift.dx), _snap(shift.dy));
   }
 
@@ -840,7 +893,7 @@ class _RenderGrow extends RenderProxyBox {
   @override
   void performLayout() {
     size = _restSize = constraints.biggest;
-    final grown = Size.lerp(size * _scale, _screen, _t)!;
+    final grown = _rest ? size : _shape.size;
     child?.layout(
       BoxConstraints.tight(
         _rest ? size : Size(_snap(grown.width), _snap(grown.height)),
