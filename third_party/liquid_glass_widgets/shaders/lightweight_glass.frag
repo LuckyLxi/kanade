@@ -174,6 +174,90 @@ vec4 sampleCircularBackdrop(vec2 position, vec2 backgroundSize, float blur) {
   return color * coverage;
 }
 
+// [LOCAL PATCH] Premultiplied circular-arc lens colour at one logical point,
+// matching the premium bevel (thickness is expressed at 3x).
+vec4 arcLensAt(vec2 localLogical) {
+  vec2 halfSize = uData0.xy * 0.5;
+  vec2 p = localLogical - halfSize;
+  float r = uData4.x;
+  if (r < 0.0) {
+    r = p.x < 0.0 ? (p.y < 0.0 ? uData6.x : uData6.w)
+                  : (p.y < 0.0 ? uData6.y : uData6.z);
+  }
+  vec2 q = abs(p) - halfSize + r;
+  vec2 maxQ = max(q, 0.0);
+  float maxQLen = length(maxQ);
+  float dist = maxQLen + min(max(q.x, q.y), 0.0) - r;
+  float smoothing = 1.0 / uData4.y;
+  float rimShade = uRimConfig.x;
+  // The widget's clip shapes the silhouette; a ramp inside it would multiply
+  // with the clip's own edge into a sharper, stepped one. Under the light
+  // iOS 27 outline the ramp stays one pixel so the backdrop can't show
+  // through the outline's own pixels.
+  float mask = rimShade > 0.001 && uData5.w >= 0.5
+      ? 1.0 - smoothstep(-0.5 * smoothing, 0.5 * smoothing, dist)
+      : 1.0 - smoothstep(0.0, smoothing, dist);
+  vec2 surfaceNormal = maxQLen > kNormalThreshold
+      ? sign(p) * maxQ / maxQLen
+      : (q.x > q.y ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y)));
+  float inset = max(-dist, 0.0);
+  float bevel = max(0.001, min(uData2.x / 3.0, min(halfSize.x, halfSize.y)));
+  float slope = clamp(1.0 - inset / bevel, 0.0, 1.0);
+  float arc = 1.0 - sqrt(max(0.0, 1.0 - slope * slope));
+  vec2 direction = surfaceNormal;
+  if (uArcLens.x > 1.5) {
+    direction += p / max(length(p), 1e-4);
+    direction /= max(length(direction), 1e-4);
+  }
+  vec2 displacement = -direction * arc
+                    * min(uArcLens.y, min(halfSize.x, halfSize.y));
+  float hairline = (1.0 - smoothstep(0.25, 0.667, inset))
+                 * step(0.001, rimShade);
+  displacement = mix(displacement, surfaceNormal * 0.833, hairline);
+  vec4 background = vec4(0.0);
+  if (uData7.z > 1.0) {
+    background = sampleCircularBackdrop(
+      uData7.xy + localLogical + displacement, uData7.zw, uArcLens.z);
+  }
+  // Premultiplied coverage keeps true black artwork valid and lets uncaptured
+  // areas show their live backdrop instead of inventing a solid texture.
+  vec4 glass = uData1;
+  vec3 straightBg = background.rgb / max(background.a, 1e-4);
+  float luma = dot(straightBg, LUMA_WEIGHTS);
+  vec3 saturated = mix(vec3(luma), straightBg, uData3.y);
+  float alpha = background.a + glass.a * (1.0 - background.a);
+  vec3 rgb = saturated * background.a * (1.0 - glass.a) + glass.rgb * glass.a;
+  float along = dot(surfaceNormal, uData2.yz);
+  // The premium meniscus band, with its height profile rebuilt from the
+  // inset. Drawn as black coverage so it also darkens the live page showing
+  // through where nothing was captured, not only the glass's own alpha.
+  float rimT = 1.0 - min(inset / bevel, 1.0);
+  float rimH = 1.0 - sqrt(max(0.0, 1.0 - rimT * rimT));
+  float meniscus = sqrt(1.0 - sqrt(max(0.0, 1.0 - rimH * rimH)));
+  float absorb = clamp(meniscus * uEdgeAbsorption
+                       * mix(1.4, 0.6, along * 0.5 + 0.5), 0.0, 1.0);
+  rgb *= 1.0 - absorb;
+  alpha += absorb * (1.0 - alpha);
+  float primary = pow(max(along, 0.0), 4.0);
+  float secondary = pow(max(-along, 0.0), 4.0) * 0.4;
+  float core = 1.0 - smoothstep(0.0, 1.0, inset);
+  float bloom = exp(-inset / 2.0);
+  float reflection = clamp((0.08 * uFresnelStrength
+                   + (primary + secondary) * uData2.w)
+                   * (0.65 * core + 0.35 * bloom), 0.0, 0.85);
+  rgb = mix(rgb, vec3(1.0), reflection);
+  alpha += reflection * (1.0 - alpha);
+  float across = pow(max(1.0 - along * along, 0.0), 1.75);
+  float shade = rimShade * 0.314 * mix(uRimConfig.z, 1.0, across);
+  rgb = max(rgb - vec3(shade * hairline * alpha), 0.0);
+  alpha += shade * hairline * (1.0 - alpha);
+  float innerLight = uRimConfig.y * (primary + secondary)
+                   * (0.175 * exp(-inset / 0.667)
+                   + 0.035 * exp(-inset / 2.667)) * (1.0 - hairline);
+  rgb = clamp(rgb + vec3(innerLight * alpha), 0.0, alpha);
+  return vec4(rgb * mask, alpha * mask);
+}
+
 void main() {
   vec2 uSize = uData0.xy;
   vec2 uOrigin = uData0.zw;
@@ -251,8 +335,11 @@ void main() {
   // anti-aliases the silhouette, and the wider ramp let the backdrop through
   // the outline's own pixels (a third of the outermost, a sixth of the next).
   bool lightRim = uRimShade > 0.001 && uBackdropLuma >= 0.5;
-  float edgeAA = lightRim ? 0.5 * smoothing : smoothing;
-  float mask = 1.0 - smoothstep(-edgeAA, edgeAA, dist);
+  // [LOCAL PATCH] Otherwise the ramp starts inside the clip and the two edges
+  // multiply into a sharper, stepped silhouette; leave the clip to shape it.
+  float mask = lightRim
+      ? 1.0 - smoothstep(-0.5 * smoothing, 0.5 * smoothing, dist)
+      : 1.0 - smoothstep(0.0, smoothing, dist);
 
   // Skip shading outside the shape or when fully dematerialized without an
   // early return (multiple returns in main() alongside samplers can fail
@@ -268,68 +355,18 @@ void main() {
   vec2 surfaceNormal = isEdge ? (sign(p) * maxQ / maxQLen) : vec2(0.0);
 
   if (uArcLens.x > 0.5) {
-    // [LOCAL PATCH] Circular-arc lens matching the premium bevel (thickness
-    // is expressed at 3x).
-    if (!isEdge) {
-      surfaceNormal = q.x > q.y ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y));
+    // [LOCAL PATCH] The silhouette, hairline and reflection are each thinner
+    // than a pixel; near the edge average four rotated-grid samples so they
+    // don't step along the arcs.
+    if (dist > -2.5 * smoothing) {
+      vec2 a = vec2(0.375, 0.125) / uScale;
+      vec2 b = vec2(0.125, -0.375) / uScale;
+      fragColor = (arcLensAt(localLogical - a) + arcLensAt(localLogical + a)
+                 + arcLensAt(localLogical - b) + arcLensAt(localLogical + b))
+                * 0.25;
+    } else {
+      fragColor = arcLensAt(localLogical);
     }
-    float inset = max(-dist, 0.0);
-    float bevel = max(0.001, min(uThickness / 3.0, min(halfSize.x, halfSize.y)));
-    float slope = clamp(1.0 - inset / bevel, 0.0, 1.0);
-    float arc = 1.0 - sqrt(max(0.0, 1.0 - slope * slope));
-    vec2 direction = surfaceNormal;
-    if (uArcLens.x > 1.5) {
-      direction += p / max(length(p), 1e-4);
-      direction /= max(length(direction), 1e-4);
-    }
-    vec2 displacement = -direction * arc
-                      * min(uArcLens.y, min(halfSize.x, halfSize.y));
-    float hairline = (1.0 - smoothstep(0.25, 0.667, inset))
-                   * step(0.001, uRimShade);
-    displacement = mix(displacement, surfaceNormal * 0.833, hairline);
-    vec4 background = vec4(0.0);
-    if (uBackgroundSize.x > 1.0) {
-      background = sampleCircularBackdrop(
-        uBackgroundOrigin + localLogical + displacement, uBackgroundSize,
-        uArcLens.z);
-    }
-    // Premultiplied coverage keeps true black artwork valid and lets uncaptured
-    // areas show their live backdrop instead of inventing a solid texture.
-    vec3 straightBg = background.rgb / max(background.a, 1e-4);
-    float luma = dot(straightBg, LUMA_WEIGHTS);
-    vec3 saturated = mix(vec3(luma), straightBg, uSaturation);
-    float alpha = background.a + uGlassColor.a * (1.0 - background.a);
-    vec3 rgb = saturated * background.a * (1.0 - uGlassColor.a)
-             + uGlassColor.rgb * uGlassColor.a;
-    float along = dot(surfaceNormal, uLightDirection);
-    // The premium meniscus band, with its height profile rebuilt from the
-    // inset. Drawn as black coverage so it also darkens the live page showing
-    // through where nothing was captured, not only the glass's own alpha.
-    float rimT = 1.0 - min(inset / bevel, 1.0);
-    float rimH = 1.0 - sqrt(max(0.0, 1.0 - rimT * rimT));
-    float meniscus = sqrt(1.0 - sqrt(max(0.0, 1.0 - rimH * rimH)));
-    float absorb = clamp(meniscus * uEdgeAbsorption
-                         * mix(1.4, 0.6, along * 0.5 + 0.5), 0.0, 1.0);
-    rgb *= 1.0 - absorb;
-    alpha += absorb * (1.0 - alpha);
-    float primary = pow(max(along, 0.0), 4.0);
-    float secondary = pow(max(-along, 0.0), 4.0) * 0.4;
-    float core = 1.0 - smoothstep(0.0, 1.0, inset);
-    float bloom = exp(-inset / 2.0);
-    float reflection = clamp((0.08 * uFresnelStrength
-                     + (primary + secondary) * uLightIntensity)
-                     * (0.65 * core + 0.35 * bloom), 0.0, 0.85);
-    rgb = mix(rgb, vec3(1.0), reflection);
-    alpha += reflection * (1.0 - alpha);
-    float across = pow(max(1.0 - along * along, 0.0), 1.75);
-    float shade = uRimShade * 0.314 * mix(uRimShadeEnds, 1.0, across);
-    rgb = max(rgb - vec3(shade * hairline * alpha), 0.0);
-    alpha += shade * hairline * (1.0 - alpha);
-    float innerLight = uRimLight * (primary + secondary)
-                     * (0.175 * exp(-inset / 0.667)
-                     + 0.035 * exp(-inset / 2.667)) * (1.0 - hairline);
-    rgb = clamp(rgb + vec3(innerLight * alpha), 0.0, alpha);
-    fragColor = vec4(rgb * mask, alpha * mask);
   } else {
 
   // normalZ: the Z component of the 3D surface normal (view-facing component).
