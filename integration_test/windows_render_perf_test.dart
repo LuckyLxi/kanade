@@ -79,13 +79,7 @@ void main() {
               await tester.tapAt(DesktopPlayerBar.anchor.coverRect!.center);
               await Future<void>.delayed(const Duration(seconds: 10));
               expect(find.byType(PlayerPage), findsOneWidget);
-              final page = tester.element(find.byType(PlayerPage));
-              await tester.tapAt(
-                Offset(
-                  MediaQuery.sizeOf(page).width / 2,
-                  MediaQuery.paddingOf(page).top + 12,
-                ),
-              );
+              rootNav.pop();
               await Future<void>.delayed(const Duration(milliseconds: 1500));
               expect(find.byType(PlayerPage), findsNothing);
             }),
