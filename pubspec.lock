@@ -593,7 +593,7 @@ packages:
       path: "third_party/liquid_glass_widgets"
       relative: true
     source: path
-    version: "1.26.1"
+    version: "1.27.0"
   listen:
     dependency: transitive
     description:
