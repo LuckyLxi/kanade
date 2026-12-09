@@ -298,7 +298,7 @@ class _Item extends StatelessWidget {
   final String title;
   final String? hint;
 
-  /// 自己带箭头，有它时不再加箭头。
+  /// 自己带箭头；有它或 [trailing] 时不再加箭头。
   final Widget? value;
   final VoidCallback? onTap;
   final Widget? trailing;
@@ -324,7 +324,7 @@ class _Item extends StatelessWidget {
               if (value != null) ...[
                 const SizedBox(width: 12),
                 value,
-              ] else if (onTap != null)
+              ] else if (onTap != null && trailing == null)
                 Icon(Icons.chevron_right, size: 20, color: muted),
               if (trailing != null) ...[const SizedBox(width: 12), trailing],
             ],
