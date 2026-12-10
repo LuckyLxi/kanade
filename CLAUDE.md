@@ -51,6 +51,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 - `lib/ui/home_shell.dart` is the app shell (bottom nav when narrow, drawn and animated by `mobile_chrome.dart` with its state owned by the shell; on wide windows the sidebar from `desktop_sidebar.dart` and the bar from `desktop_player_bar.dart`). The player is a custom route (`player_route.dart`, `player_page.dart`) that animates out of the mini player / bar.
 - Glass effects come from the patched `third_party/liquid_glass_widgets`, wrapped by `lib/ui/glass.dart` (`KanadeGlass`). Use the `liquid-glass-widgets` skill when editing glass UI.
+- Shared list/state helpers to reuse: `Pager` (`lib/ui/pager.dart`, paged loading that survives tab switches and keeps its entrance stagger) and `state_illustration.dart` (empty/error illustrations, `ErrorState` with retry animation).
 - `ExcludeSemantics(excluding: Platform.isWindows)` in `main.dart` deliberately works around a Flutter Windows accessibility crash. Keep it.
 - Widgets come from the split `material_ui` / `cupertino_ui` packages, not `package:flutter/material.dart`; don't mix the two. For the same reason the app uses `lib/l10n/localizations_delegates.dart` instead of the gen-l10n `AppLocalizations.localizationsDelegates`, which would make widgets fall back to English.
 - The ARB template is `lib/l10n/app_zh.arb` (Chinese is the source language). Code comments and docs are mostly in Chinese.
@@ -84,7 +85,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 
 - `audio_service`: notification artwork cache capped at 4 MB.
 - `smtc_windows`: bindings regenerated with frb 2.13.0 to match the project.
-- `liquid_glass_widgets`: arc lens plus Windows background refraction; `GlassIconButton` defaults to the native press inflation and sheen instead of a fixed squash.
+- `liquid_glass_widgets` (1.27.0): arc lens plus Windows background refraction; `GlassIconButton` defaults to the native press inflation and sheen instead of a fixed squash. Every `package:flutter/cupertino.dart` import is swapped for `cupertino_ui`, including in files new from upstream. Version bumps are a 3-way `git merge-file <vendored> <old-clean> <new-clean>` per changed file against clean pub.dev archives, then `flutter analyze` to catch stray imports.
 
 ## Reference material
 
