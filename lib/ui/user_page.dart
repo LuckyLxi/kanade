@@ -25,8 +25,14 @@ class UserPage extends StatelessWidget {
   final String euin;
   final String name;
 
-  static Route<void> route(String euin, String name) =>
-      keyedPage('user:$euin', (_) => UserPage(euin: euin, name: name));
+  static String routeName(String euin) => 'user:$euin';
+
+  static Route<void> route(String euin, String name, {bool rise = false}) =>
+      keyedPage(
+        routeName(euin),
+        (_) => UserPage(euin: euin, name: name),
+        rise: rise,
+      );
 
   @override
   Widget build(BuildContext context) {

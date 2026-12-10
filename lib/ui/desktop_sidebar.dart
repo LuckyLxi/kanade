@@ -4,9 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../auth/auth_controller.dart';
+import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
 import '../library/library_controller.dart';
 import '../src/rust/api/types.dart';
+import 'context_menu.dart';
+import 'kanade_dialog.dart';
+import 'login_dialog.dart';
 import 'playlist_actions.dart';
 import 'smooth_scroll.dart';
 import 'widgets.dart';
@@ -20,6 +24,7 @@ class DesktopSidebar extends StatelessWidget {
     required this.onSelect,
     this.openPlaylist,
     required this.onOpenPlaylist,
+    required this.onOpenProfile,
   });
 
   static const width = 228.0;
@@ -31,6 +36,7 @@ class DesktopSidebar extends StatelessWidget {
   /// 当前标签页最上面打开的歌单。它在侧栏里时选中底色落在它上面，三个标签都不亮。
   final String? openPlaylist;
   final void Function(PlaylistBrief) onOpenPlaylist;
+  final void Function(UserInfo) onOpenProfile;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +48,7 @@ class DesktopSidebar extends StatelessWidget {
     return _Sidebar(
       key: ValueKey(user?.uin),
       sidebar: this,
-      loggedIn: user != null,
+      user: user,
       playlistsVersion: playlistsVersion,
     );
   }
@@ -52,12 +58,13 @@ class _Sidebar extends StatefulWidget {
   const _Sidebar({
     super.key,
     required this.sidebar,
-    required this.loggedIn,
+    required this.user,
     required this.playlistsVersion,
   });
 
   final DesktopSidebar sidebar;
-  final bool loggedIn;
+  final UserInfo? user;
+  bool get loggedIn => user != null;
   final int playlistsVersion;
 
   @override
@@ -201,8 +208,141 @@ class _SidebarState extends State<_Sidebar> {
                   ],
                 ),
               ),
-            ],
+            ] else
+              const Spacer(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+              child: Divider(height: 1, color: scheme.outlineVariant),
+            ),
+            _Account(widget.user, onOpenProfile: s.onOpenProfile),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 侧栏最底下的头像和名字。点了在光标处弹菜单：未登录时选登录方式，登录后是个人主页和退出登录。
+class _Account extends StatelessWidget {
+  const _Account(this.user, {required this.onOpenProfile});
+
+  final UserInfo? user;
+  final void Function(UserInfo) onOpenProfile;
+
+  void _showMenu(BuildContext context, Offset position) {
+    final l = AppLocalizations.of(context);
+    final user = this.user;
+    void qr(LoginKind kind) => showKanadeDialog<void>(
+      context,
+      builder: (_) => QrLoginDialog(kind: kind),
+    );
+    showContextMenu(context, position, [
+      if (user == null) ...[
+        ContextMenuItem(
+          icon: Icons.qr_code,
+          label: l.loginQq,
+          onTap: () => qr(LoginKind.qq),
+        ),
+        ContextMenuItem(
+          icon: Icons.qr_code_2,
+          label: l.loginWechat,
+          onTap: () => qr(LoginKind.wechat),
+        ),
+        ContextMenuItem(
+          icon: Icons.music_note,
+          label: l.loginQqMusic,
+          onTap: () => qr(LoginKind.qqMusic),
+        ),
+        ContextMenuItem(
+          icon: Icons.cookie_outlined,
+          label: l.loginCookie,
+          onTap: () => showKanadeDialog<void>(
+            context,
+            builder: (_) => const CookieLoginDialog(),
+          ),
+        ),
+      ] else ...[
+        ContextMenuItem(
+          icon: Icons.person_outline,
+          label: l.myProfile,
+          onTap: () => onOpenProfile(user),
+        ),
+        ContextMenuItem(
+          icon: Icons.logout_rounded,
+          label: l.logout,
+          destructive: true,
+          onTap: () => _logout(context),
+        ),
+      ],
+    ]);
+  }
+
+  Future<void> _logout(BuildContext context) async {
+    final l = AppLocalizations.of(context);
+    final auth = context.read<AuthController>();
+    if (await showConfirmDialog(
+      context,
+      l.logoutConfirm,
+      l.logout,
+      icon: Icons.logout_rounded,
+      danger: true,
+    )) {
+      await auth.logout();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final l = AppLocalizations.of(context);
+    final avatarUrl = user?.avatarUrl ?? '';
+    return Material(
+      type: MaterialType.transparency,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTapUp: (d) => _showMenu(context, d.globalPosition),
+        onTap: () {},
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        child: SizedBox(
+          height: _NavItem.height + 6,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 15,
+                  backgroundColor: scheme.surfaceContainerHigh,
+                  backgroundImage: avatarUrl.isEmpty
+                      ? null
+                      : NetworkImage(httpsUrl(avatarUrl)),
+                  child: avatarUrl.isEmpty
+                      ? Icon(
+                          Icons.person_outline,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    user?.nickname ?? l.notLoggedIn,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: user == null
+                          ? scheme.onSurfaceVariant
+                          : scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

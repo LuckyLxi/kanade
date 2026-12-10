@@ -94,7 +94,7 @@ class _StorageSectionState extends State<_StorageSection> {
 
   Future<void> _clearAudio() async {
     final l = AppLocalizations.of(context);
-    if (!await _confirm(
+    if (!await showConfirmDialog(
       context,
       l.clearAudioCacheConfirm,
       l.clear,
@@ -110,7 +110,7 @@ class _StorageSectionState extends State<_StorageSection> {
 
   Future<void> _clearApi() async {
     final l = AppLocalizations.of(context);
-    if (!await _confirm(
+    if (!await showConfirmDialog(
       context,
       l.clearApiCacheConfirm,
       l.clear,

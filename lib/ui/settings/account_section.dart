@@ -11,7 +11,7 @@ class _AccountSection extends StatelessWidget {
     final auth = context.read<AuthController>();
     final navigator = Navigator.of(context);
     final route = ModalRoute.of(context);
-    if (!await _confirm(
+    if (!await showConfirmDialog(
       context,
       l.logoutConfirm,
       l.logout,

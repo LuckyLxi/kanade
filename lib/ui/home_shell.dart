@@ -26,6 +26,7 @@ import 'session_ended_dialog.dart';
 import 'song_list_page.dart';
 import 'toast.dart';
 import 'update_dialog.dart';
+import 'user_page.dart';
 
 /// 底部（窄屏）或侧边（宽屏）导航。每个标签页有自己的 Navigator，
 /// 这样进入歌单详情时迷你播放条仍然保留。
@@ -99,7 +100,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     setState(() => _tab = i);
   }
 
-  /// 每个标签里从侧栏打开的歌单页。
+  /// 每个标签里从侧栏打开的歌单页或个人主页。
   final _sidebarRoutes = List<Route<dynamic>?>.filled(3, null);
 
   /// 从侧栏打开的歌单还在最上面时点了标签，被切走的标签下次回来时是首页。
@@ -127,6 +128,21 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       return;
     }
     final route = SongListPage.playlist(p.id, p.title, rise: true);
+    _sidebarRoutes[_tab] = route;
+    nav.pushAndRemoveUntil(route, (r) => r.isFirst);
+  }
+
+  /// 侧栏菜单打开个人主页：和侧栏歌单一样替换掉当前标签里打开的页面。
+  void _openProfile(UserInfo u) {
+    final nav = _keys[_tab].currentState;
+    if (nav == null) return;
+    final depth = _depths[_tab];
+    if (depth.depth == 2 &&
+        depth.top?.settings.name == UserPage.routeName(u.uin)) {
+      _sidebarRoutes[_tab] = depth.top;
+      return;
+    }
+    final route = UserPage.route(u.uin, u.nickname, rise: true);
     _sidebarRoutes[_tab] = route;
     nav.pushAndRemoveUntil(route, (r) => r.isFirst);
   }
@@ -319,6 +335,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                               onSelect: _selectFromSidebar,
                               openPlaylist: playlistId(_depths[_tab].top),
                               onOpenPlaylist: _openSidebarPlaylist,
+                              onOpenProfile: _openProfile,
                             ),
                           ),
                         ),

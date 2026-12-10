@@ -1,36 +1,5 @@
 part of 'settings_page.dart';
 
-Future<bool> _confirm(
-  BuildContext context,
-  String text,
-  String action, {
-  required IconData icon,
-  bool danger = false,
-}) async {
-  final l = AppLocalizations.of(context);
-  final ok = await showKanadeDialog<bool>(
-    context,
-    builder: (context) => KanadeDialog(
-      icon: icon,
-      danger: danger,
-      title: text,
-      actions: [
-        KanadeDialogAction(
-          label: action,
-          primary: true,
-          danger: danger,
-          onPressed: () => Navigator.of(context).pop(true),
-        ),
-        KanadeDialogAction(
-          label: l.cancel,
-          onPressed: () => Navigator.of(context).pop(false),
-        ),
-      ],
-    ),
-  );
-  return ok ?? false;
-}
-
 String _colorName(AppLocalizations l, int color) =>
     switch (lyricsColors.indexOf(color)) {
       0 => l.colorLime,

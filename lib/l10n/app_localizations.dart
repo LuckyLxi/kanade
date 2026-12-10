@@ -636,6 +636,12 @@ abstract class AppLocalizations {
   /// **'退出登录'**
   String get logout;
 
+  /// No description provided for @myProfile.
+  ///
+  /// In zh, this message translates to:
+  /// **'个人主页'**
+  String get myProfile;
+
   /// No description provided for @notLoggedIn.
   ///
   /// In zh, this message translates to:

@@ -306,6 +306,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get logout => '退出登录';
 
   @override
+  String get myProfile => '个人主页';
+
+  @override
   String get notLoggedIn => '未登录';
 
   @override

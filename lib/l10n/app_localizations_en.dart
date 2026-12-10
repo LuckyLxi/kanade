@@ -327,6 +327,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get logout => 'Log out';
 
   @override
+  String get myProfile => 'Profile';
+
+  @override
   String get notLoggedIn => 'Not logged in';
 
   @override

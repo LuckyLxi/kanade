@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/l10n_ext.dart';
 import 'sheet.dart';
 
 /// 全应用统一的弹窗：限宽居中，轻微放大淡入。
@@ -239,4 +240,36 @@ InputDecoration kanadeFieldDecoration(
       borderSide: BorderSide(color: scheme.onSurfaceVariant),
     ),
   );
+}
+
+/// 一句话加确认、取消两个按钮的弹窗，点确认返回 true。
+Future<bool> showConfirmDialog(
+  BuildContext context,
+  String text,
+  String action, {
+  required IconData icon,
+  bool danger = false,
+}) async {
+  final l = AppLocalizations.of(context);
+  final ok = await showKanadeDialog<bool>(
+    context,
+    builder: (context) => KanadeDialog(
+      icon: icon,
+      danger: danger,
+      title: text,
+      actions: [
+        KanadeDialogAction(
+          label: action,
+          primary: true,
+          danger: danger,
+          onPressed: () => Navigator.of(context).pop(true),
+        ),
+        KanadeDialogAction(
+          label: l.cancel,
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+      ],
+    ),
+  );
+  return ok ?? false;
 }

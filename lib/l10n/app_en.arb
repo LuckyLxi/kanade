@@ -90,6 +90,7 @@
   "reasonVerifyFailed": "check failed, try again later",
   "reasonFileUnavailable": "audio file unavailable",
   "logout": "Log out",
+  "myProfile": "Profile",
   "notLoggedIn": "Not logged in",
   "loginMethods": "Choose how to log in",
   "loginQqHint": "Scan with QQ on your phone",
