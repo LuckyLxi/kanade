@@ -755,6 +755,8 @@ class _Hero extends SliverPersistentHeaderDelegate {
     final t = ((maxHeight - height) / (maxHeight - minHeight)).clamp(0.0, 1.0);
     final bar = searchBar;
     final desktop = Platform.isWindows;
+    // 有返回钮时收起后的标题和搜索框从它右边开始
+    final left = GlassBackScaffold.showsBack(context) ? 72.0 : 20.0;
     final info = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -836,7 +838,7 @@ class _Hero extends SliverPersistentHeaderDelegate {
           ),
         ),
         Positioned(
-          left: 72,
+          left: left,
           right: 20,
           top: top,
           height: minHeight - top,
@@ -860,7 +862,7 @@ class _Hero extends SliverPersistentHeaderDelegate {
         ),
         if (bar != null)
           Positioned(
-            left: 72,
+            left: left,
             right: 8,
             top: top,
             height: minHeight - top,

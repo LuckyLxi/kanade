@@ -10,6 +10,7 @@ import 'package:kanade/ui/desktop_sidebar.dart';
 import 'package:kanade/ui/discover_page.dart';
 import 'package:kanade/ui/glass.dart';
 import 'package:kanade/ui/home_shell.dart';
+import 'package:kanade/ui/playlist_actions.dart';
 import 'package:kanade/ui/settings/settings_page.dart';
 import 'package:kanade/ui/song_list_page.dart';
 
@@ -63,7 +64,9 @@ void main() {
     expect(api.currentUser(), isNotNull, reason: '需要已登录');
     final playlists = (await tester.runAsync(api.getUserPlaylists))!;
     expect(playlists, isNotEmpty, reason: '需要已登录且有歌单');
-    final p = playlists.first;
+    final user = api.currentUser()!;
+    // 侧栏默认列的是自己创建的
+    final p = playlists.firstWhere((b) => isCreatedBy(b, user));
     final sidebar = find.byType(DesktopSidebar);
     Finder inSidebar(String text) =>
         find.descendant(of: sidebar, matching: find.text(text)).first;
@@ -105,6 +108,9 @@ void main() {
     // 侧栏打开的歌单在最上面时切走，回来是首页
     await tap(inSidebar(p.title));
     expect(count(SongListPage), 1);
+    // 侧栏打开的页面和标签平级，没有返回钮
+    final back = find.byIcon(Icons.arrow_back_rounded);
+    expect(back, findsNothing);
     await leaveAndBack();
     expect(discover.canPop(), isFalse);
 
@@ -113,6 +119,7 @@ void main() {
     await wait();
     discover.push(SongListPage.playlist(p.id, p.title));
     await wait();
+    expect(back, findsOneWidget);
     await tap(inSidebar(p.title));
     expect(count(SettingsPage), 0);
     expect(count(SongListPage), 1);
@@ -129,5 +136,19 @@ void main() {
     expect(count(SongListPage), 1);
     await leaveAndBack();
     expect(discover.canPop(), isFalse);
+
+    // 创建的 / 收藏的：侧栏只列当前这一类
+    final collected = playlists.where((b) => !isCreatedBy(b, user)).firstOrNull;
+    expect(inSidebar(p.title), findsOneWidget);
+    await tap(inSidebar(l.playlistsCollected));
+    await wait(600);
+    expect(
+      find.descendant(of: sidebar, matching: find.text(p.title)),
+      findsNothing,
+    );
+    if (collected != null) expect(inSidebar(collected.title), findsOneWidget);
+    await tap(inSidebar(l.playlistsCreated));
+    await wait(600);
+    expect(inSidebar(p.title), findsOneWidget);
   });
 }

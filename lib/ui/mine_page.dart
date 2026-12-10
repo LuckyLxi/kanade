@@ -473,8 +473,7 @@ class _LoggedInState extends State<_LoggedIn> {
     super.dispose();
   }
 
-  bool _isCreated(PlaylistBrief p) =>
-      p.creator.isEmpty || p.creator == widget.user.nickname;
+  bool _isCreated(PlaylistBrief p) => isCreatedBy(p, widget.user);
 
   /// “我喜欢”是 dirId 201 的那个自建歌单，点开时才去取它的 id。
   Future<void> _openLiked() async {

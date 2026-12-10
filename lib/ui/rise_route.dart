@@ -19,6 +19,10 @@ class RisePageRoute<T> extends PageRoute<T> {
   @override
   bool get maintainState => true;
 
+  // 侧栏页面互相替换时，被换掉的那页不跟着照主题的样子让开，只让新页面浮上来
+  @override
+  bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) => false;
+
   @override
   Duration get transitionDuration => const Duration(milliseconds: 200);
 

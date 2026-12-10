@@ -8,6 +8,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'rise_route.dart';
+
 /// 液态玻璃的统一参数。
 abstract final class KanadeGlass {
   static const double navigationControlHeight = 58;
@@ -425,6 +427,11 @@ class GlassBackScaffold extends StatelessWidget {
 
   static const topInset = 60.0;
 
+  /// 侧栏打开的页面（[RisePageRoute]）和标签平级，换页点侧栏，不带返回钮；
+  /// 页面里给返回钮让出的左边空位也跟着收掉。
+  static bool showsBack(BuildContext context) =>
+      ModalRoute.of(context) is! RisePageRoute;
+
   final Widget body;
 
   /// 右上角和返回钮对称的另一颗玻璃圆钮里的图标，比如多选页的全选。
@@ -455,25 +462,26 @@ class GlassBackScaffold extends StatelessWidget {
                 child: Material(color: scheme.surface, child: body),
               ),
             ),
-            Positioned(
-              left: 16,
-              top: MediaQuery.paddingOf(context).top + 8,
-              child: GlassIconButton(
-                useOwnLayer: true,
-                settings: KanadeGlass.navigationSettings(context),
-                quality: KanadeGlass.navigationQuality,
-                semanticLabel: MaterialLocalizations.of(context)
-                    .backButtonTooltip,
-                onPressed: () async {
-                  final nav = Navigator.of(context);
-                  // 套在 PlayerBarPage 里的第一页：里面那层退不了，交给外面那层
-                  final outer = nav.context
-                      .findAncestorStateOfType<NavigatorState>();
-                  if (!await nav.maybePop()) outer?.maybePop();
-                },
-                icon: Icon(Icons.arrow_back_rounded, color: scheme.onSurface),
+            if (showsBack(context))
+              Positioned(
+                left: 16,
+                top: MediaQuery.paddingOf(context).top + 8,
+                child: GlassIconButton(
+                  useOwnLayer: true,
+                  settings: KanadeGlass.navigationSettings(context),
+                  quality: KanadeGlass.navigationQuality,
+                  semanticLabel: MaterialLocalizations.of(context)
+                      .backButtonTooltip,
+                  onPressed: () async {
+                    final nav = Navigator.of(context);
+                    // 套在 PlayerBarPage 里的第一页：里面那层退不了，交给外面那层
+                    final outer = nav.context
+                        .findAncestorStateOfType<NavigatorState>();
+                    if (!await nav.maybePop()) outer?.maybePop();
+                  },
+                  icon: Icon(Icons.arrow_back_rounded, color: scheme.onSurface),
+                ),
               ),
-            ),
             if (trailing != null)
               Positioned(
                 right: 16,

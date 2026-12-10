@@ -563,6 +563,7 @@ class SectionHeader extends StatelessWidget {
     super.key,
     this.onMore,
     this.onRefresh,
+    this.refreshShortcut,
     this.padding = const EdgeInsets.fromLTRB(16, 24, 8, 8),
   });
 
@@ -571,6 +572,9 @@ class SectionHeader extends StatelessWidget {
 
   /// 有值时在最右边放一个刷新图标，刷新期间转圈。
   final Future<void> Function()? onRefresh;
+
+  /// 刷新键的快捷键，见 [RefreshIconButton.shortcut]。
+  final SingleActivator? refreshShortcut;
   final EdgeInsetsGeometry padding;
 
   @override
@@ -596,7 +600,8 @@ class SectionHeader extends StatelessWidget {
               ),
               child: Text(AppLocalizations.of(context).seeAll),
             ),
-          if (onRefresh != null) RefreshIconButton(onRefresh!),
+          if (onRefresh != null)
+            RefreshIconButton(onRefresh!, shortcut: refreshShortcut),
         ],
       ),
     );

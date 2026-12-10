@@ -16,11 +16,13 @@ import 'desktop_sidebar.dart';
 import 'discover_page.dart';
 import 'downloads_page.dart';
 import 'glass.dart';
+import 'keyed_route.dart';
 import 'mine_page.dart';
 import 'mini_player.dart';
 import 'mobile_chrome.dart';
 import 'overlay_layout_state.dart';
 import 'player_route.dart';
+import 'recent_page.dart';
 import 'search/search_page.dart';
 import 'session_ended_dialog.dart';
 import 'song_list_page.dart';
@@ -32,6 +34,10 @@ import 'user_page.dart';
 /// 这样进入歌单详情时迷你播放条仍然保留。
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
+
+  /// 用侧栏布局。桌面播放栏两侧是固定宽度，太窄放不下，窄于 960 用手机布局。
+  static bool isWide(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= 960;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -59,6 +65,30 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
         (Icons.search, Icons.search, l.tabSearch),
         (Icons.person_outline, Icons.person, l.tabMine),
       ];
+
+  /// 侧栏的按钮：标签页是 int，其余是 [_SidebarPage]。在线内容在前，自己的东西在后。
+  static List<(Object, (IconData, IconData, String))> _sidebarEntries(
+    AppLocalizations l, {
+    required bool loggedIn,
+  }) {
+    final tabs = _destinations(l);
+    return [
+      (0, tabs[0]),
+      (
+        _SidebarPage.toplists,
+        (Icons.leaderboard_outlined, Icons.leaderboard, l.discoverToplists),
+      ),
+      (1, tabs[1]),
+      (2, tabs[2]),
+      // 最近播放是云端的，和「我的」里一样登录了才有
+      if (loggedIn)
+        (_SidebarPage.recent, (Icons.history, Icons.history, l.recentPlays)),
+      (
+        _SidebarPage.downloads,
+        (Icons.download_outlined, Icons.download, l.download),
+      ),
+    ];
+  }
 
   // 键盘每动一帧都会改 viewInsets：没显示的标签页、被二级页面盖住的首页不跟着逐帧重建，
   // 只留给正在看的页面（比如歌单页的搜索框）
@@ -107,12 +137,19 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
   /// 发现和「我的」不管开着什么页面都这样。
   final _reset = <int>{};
 
+  /// 每加一次，当前标签的首页就重新浮上来一次。
+  int _rise = 0;
+
   void _selectFromSidebar(int i) {
-    final top = _depths[_tab].top;
-    if (i != _tab &&
-        top != null &&
-        (_tab != 1 || top == _sidebarRoutes[_tab])) {
-      _reset.add(_tab);
+    final depth = _depths[_tab];
+    final top = depth.top;
+    final peer = depth.depth > 1 && (_tab != 1 || top == _sidebarRoutes[_tab]);
+    if (i != _tab && peer) _reset.add(_tab);
+    // 侧栏打开的页面和标签是平级的，点回标签也像切过去一样让首页浮上来，不播那一页的关闭动画
+    if (i == _tab && peer) {
+      depth.closeAll();
+      setState(() => _rise++);
+      return;
     }
     _select(i);
   }
@@ -130,6 +167,28 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     final route = SongListPage.playlist(p.id, p.title, rise: true);
     _sidebarRoutes[_tab] = route;
     nav.pushAndRemoveUntil(route, (r) => r.isFirst);
+  }
+
+  /// 侧栏点排行榜、最近播放、下载：和侧栏歌单一样替换掉当前标签里打开的页面；
+  /// 这一页已经开着（上面可能还叠着点进去的页面）就退回到它。
+  void _openSidebarPage(_SidebarPage p) {
+    final nav = _keys[_tab].currentState;
+    if (nav == null) return;
+    final open = _depths[_tab].second;
+    if (open?.settings.name == p.key) {
+      _sidebarRoutes[_tab] = open;
+      nav.popUntil((r) => r == open);
+      return;
+    }
+    final route = p.route();
+    _sidebarRoutes[_tab] = route;
+    nav.pushAndRemoveUntil(route, (r) => r.isFirst);
+  }
+
+  /// 当前标签里开着的侧栏页面（就在首页上面那一层）。
+  _SidebarPage? get _openedSidebarPage {
+    final name = _depths[_tab].second?.settings.name;
+    return _SidebarPage.values.where((p) => p.key == name).firstOrNull;
   }
 
   /// 侧栏菜单打开个人主页：和侧栏歌单一样替换掉当前标签里打开的页面。
@@ -253,8 +312,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    // 桌面播放栏两侧是固定宽度，太窄放不下，窄于 960 用手机布局
-    final wide = MediaQuery.sizeOf(context).width >= 960;
+    final wide = HomeShell.isWide(context);
     final hasSong = context.select<PlayerController, bool>(
       (p) => p.current != null,
     );
@@ -271,6 +329,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       // 手机布局下面压着玻璃导航栏，滑动时每帧重画两整页太重，改成挪快照
       snapshot: !wide,
       rise: wide,
+      replay: _rise,
       children: [
         _tabNavigator(0, const DiscoverPage()),
         _tabNavigator(1, const SearchPage()),
@@ -286,6 +345,13 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       // 桌面播放栏常驻，还没放过歌时显示空状态
       final barSpace = DesktopPlayerBar.height + gap * 2 + footerSpace;
       const barLeft = gap + DesktopSidebar.width + gap;
+      final entries = _sidebarEntries(
+        AppLocalizations.of(context),
+        loggedIn: context.select<AuthController, bool>((a) => a.user != null),
+      );
+      final opened = _openedSidebarPage;
+      var selected = entries.indexWhere((e) => e.$1 == opened);
+      if (selected < 0) selected = entries.indexWhere((e) => e.$1 == _tab);
       // 提示在播放栏上方居中，正好对着中间的播放键
       _reportChrome(
         EdgeInsets.only(
@@ -330,9 +396,13 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                           child: SizedBox(
                             width: DesktopSidebar.width,
                             child: DesktopSidebar(
-                              destinations: destinations,
-                              selected: _tab,
-                              onSelect: _selectFromSidebar,
+                              destinations: [for (final e in entries) e.$2],
+                              selected: selected,
+                              onSelect: (i) => switch (entries[i].$1) {
+                                final _SidebarPage p => _openSidebarPage(p),
+                                final int tab => _selectFromSidebar(tab),
+                                _ => null,
+                              },
                               openPlaylist: playlistId(_depths[_tab].top),
                               onOpenPlaylist: _openSidebarPlaylist,
                               onOpenProfile: _openProfile,
@@ -450,6 +520,7 @@ class _TabSwitcher extends StatefulWidget {
     required this.index,
     required this.snapshot,
     required this.rise,
+    required this.replay,
     required this.children,
   });
 
@@ -460,6 +531,9 @@ class _TabSwitcher extends StatefulWidget {
 
   /// 侧栏布局：不横滑，新页面盖在旧页面上浮上来一小段同时淡入。
   final bool rise;
+
+  /// 变了就让当前页面原地再浮上来一次。
+  final int replay;
   final List<Widget> children;
 
   @override
@@ -486,7 +560,7 @@ class _TabSwitcherState extends State<_TabSwitcher>
   @override
   void didUpdateWidget(_TabSwitcher old) {
     super.didUpdateWidget(old);
-    if (widget.index != old.index) {
+    if (widget.index != old.index || widget.replay != old.replay) {
       _from = old.index;
       _slide.duration = Duration(milliseconds: widget.rise ? 200 : 300);
       _slide.forward(from: 0);
@@ -571,6 +645,27 @@ class _TabSwitcherState extends State<_TabSwitcher>
   }
 }
 
+/// 侧栏里除了三个标签之外的按钮打开的页面。
+enum _SidebarPage {
+  toplists('sidebar:toplists'),
+  recent('sidebar:recent'),
+  downloads('sidebar:downloads');
+
+  const _SidebarPage(this.key);
+
+  final String key;
+
+  Route<void> route() => keyedPage(
+    key,
+    rise: true,
+    (_) => switch (this) {
+      toplists => const ToplistsPage(),
+      recent => const RecentPage(),
+      downloads => const DownloadsPage(),
+    },
+  );
+}
+
 /// 记录一个标签页 Navigator 里有几层页面。
 class _DepthObserver extends NavigatorObserver {
   _DepthObserver(this.onChanged);
@@ -581,7 +676,10 @@ class _DepthObserver extends NavigatorObserver {
   int get depth => _routes.length;
   Route<dynamic>? get top => _routes.lastOrNull;
 
-  /// 不带动画地关掉首页以上的页面，只在这个标签看不见时用。
+  /// 首页上面的第一层。
+  Route<dynamic>? get second => _routes.elementAtOrNull(1);
+
+  /// 不带动画地关掉首页以上的页面，用在这个标签看不见时，或者首页马上要浮上来时。
   void closeAll() {
     for (final r in _routes.skip(1).toList().reversed) {
       r.navigator?.removeRoute(r);

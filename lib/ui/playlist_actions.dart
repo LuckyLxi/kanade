@@ -379,6 +379,10 @@ class _PlaylistNameSheetState extends State<_PlaylistNameSheet> {
   }
 }
 
+/// [user] 自己创建的歌单；否则是收藏别人的。
+bool isCreatedBy(PlaylistBrief p, UserInfo user) =>
+    p.creator.isEmpty || p.creator == user.nickname;
+
 Future<MyPlaylist?> createPlaylist(BuildContext context) async {
   final l = AppLocalizations.of(context);
   final library = context.read<LibraryController>();

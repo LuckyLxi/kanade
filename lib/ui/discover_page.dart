@@ -14,6 +14,8 @@ import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'feed_column.dart';
 import 'foryou_settings_page.dart';
+import 'glass.dart';
+import 'home_shell.dart';
 import 'keyed_route.dart';
 import 'playlist_actions.dart';
 import 'ring_refresh.dart';
@@ -47,6 +49,22 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    // 侧栏里有排行榜，不再切换；Windows 的整页刷新键放到第一个标题右边
+    if (HomeShell.isWide(context)) {
+      return Scaffold(
+        body: Padding(
+          padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            child: _RecommendTab(
+              bodyKey: _recommend,
+              pageRefresh: Platform.isWindows,
+            ),
+          ),
+        ),
+      );
+    }
     // 不要大标题：底部导航已经说明了在哪一页
     return Scaffold(
       body: Column(
@@ -151,23 +169,32 @@ class _KeepAliveState extends State<_KeepAlive>
 }
 
 class _RecommendTab extends StatelessWidget {
-  const _RecommendTab({required this.bodyKey});
+  const _RecommendTab({required this.bodyKey, this.pageRefresh = false});
 
   final GlobalKey<_RecommendBodyState> bodyKey;
+
+  /// 第一个标题右边放整页刷新键（按 F5 也行）。
+  final bool pageRefresh;
 
   @override
   Widget build(BuildContext context) => AsyncView<RecommendFeed>(
     load: api.getRecommendFeed,
-    builder: (context, data) => _RecommendBody(key: bodyKey, data: data),
+    builder: (context, data) =>
+        _RecommendBody(key: bodyKey, data: data, pageRefresh: pageRefresh),
   );
 }
 
 /// 推荐页已经加载出来的内容。整页刷新（Android 下拉、Windows 顶部刷新键）和单栏刷新期间旧内容留在原处，
 /// 取到新的再换；失败时弹提示，内容不变。
 class _RecommendBody extends StatefulWidget {
-  const _RecommendBody({super.key, required this.data});
+  const _RecommendBody({
+    super.key,
+    required this.data,
+    required this.pageRefresh,
+  });
 
   final RecommendFeed data;
+  final bool pageRefresh;
 
   @override
   State<_RecommendBody> createState() => _RecommendBodyState();
@@ -266,8 +293,12 @@ class _RecommendBodyState extends State<_RecommendBody> {
                   section.title.isEmpty
                       ? l.recommendedPlaylists
                       : section.title,
-                  onRefresh: _onRefresh(section),
-                  // 页面最顶上那个标题紧贴切换条，不用再空一大截
+                  // 整页刷新也换掉这一栏，占掉它自己的刷新键
+                  onRefresh: i == 0 && widget.pageRefresh
+                      ? refresh
+                      : _onRefresh(section),
+                  refreshShortcut: i == 0 ? _pageShortcut : null,
+                  // 页面最顶上那个标题紧贴切换条（宽窗口是标题栏），不用再空一大截
                   top: i == 0 ? 8 : 24,
                 ),
                 _PlaylistRow(
@@ -282,8 +313,13 @@ class _RecommendBodyState extends State<_RecommendBody> {
                   section.title.isEmpty ? l.recommendedSongs : section.title,
                   section.songs,
                   // 同一栏的刷新键只放在第一个标题上
-                  onRefresh: section.playlists.isEmpty
-                      ? _onRefresh(section)
+                  onRefresh: section.playlists.isNotEmpty
+                      ? null
+                      : i == 0 && widget.pageRefresh
+                      ? refresh
+                      : _onRefresh(section),
+                  refreshShortcut: i == 0 && section.playlists.isEmpty
+                      ? _pageShortcut
                       : null,
                 ),
             ],
@@ -301,11 +337,15 @@ class _RecommendBodyState extends State<_RecommendBody> {
   Future<void> Function()? _onRefresh(RecommendSection section) =>
       section.refresh.isEmpty ? null : () => _refreshSection(section);
 
+  SingleActivator? get _pageShortcut =>
+      widget.pageRefresh ? const SingleActivator(LogicalKeyboardKey.f5) : null;
+
   List<Widget> _songSection(
     BuildContext context,
     String title,
     List<Song> songs, {
     Future<void> Function()? onRefresh,
+    SingleActivator? refreshShortcut,
   }) {
     final shown = songs.length > _previewSongs ? _previewSongs : songs.length;
     void viewAll() =>
@@ -315,6 +355,7 @@ class _RecommendBodyState extends State<_RecommendBody> {
         title,
         onMore: songs.length > shown ? viewAll : null,
         onRefresh: onRefresh,
+        refreshShortcut: refreshShortcut,
       ),
       // 点某一首时把整个区块作为播放列表
       SliverList.builder(
@@ -408,11 +449,18 @@ class _PlaylistRow extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header(this.text, {this.onMore, this.onRefresh, this.top = 24});
+  const _Header(
+    this.text, {
+    this.onMore,
+    this.onRefresh,
+    this.refreshShortcut,
+    this.top = 24,
+  });
 
   final String text;
   final VoidCallback? onMore;
   final Future<void> Function()? onRefresh;
+  final SingleActivator? refreshShortcut;
   final double top;
 
   @override
@@ -421,9 +469,56 @@ class _Header extends StatelessWidget {
       text,
       onMore: onMore,
       onRefresh: onRefresh,
+      refreshShortcut: refreshShortcut,
       padding: EdgeInsets.fromLTRB(16, top, 8, 8),
     ),
   );
+}
+
+/// 侧栏打开的排行榜：和发现页里的排行榜内容一样，单独一页。
+class ToplistsPage extends StatelessWidget {
+  const ToplistsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    return GlassBackScaffold(
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 有返回钮时左边让出它的位置
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              GlassBackScaffold.showsBack(context) ? 76 : 16,
+              top + 8,
+              16,
+              8,
+            ),
+            child: SizedBox(
+              height: 44,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  AppLocalizations.of(context).discoverToplists,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              child: const _ToplistTab(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 排行榜页：第一组（巅峰榜）做成横滑的大卡，露出前三名；其余各组排成封面网格。

@@ -212,7 +212,11 @@ class _ProfileBodyState extends State<_ProfileBody>
             delegate: PinnedBox(
               height: top + _barHeight,
               child: Padding(
-                padding: EdgeInsets.only(top: top, left: 72, right: 20),
+                padding: EdgeInsets.only(
+                  top: top,
+                  left: GlassBackScaffold.showsBack(context) ? 72 : 20,
+                  right: 20,
+                ),
                 // 头部滚出去以后才显示名字
                 child: ListenableBuilder(
                   listenable: _scroll,

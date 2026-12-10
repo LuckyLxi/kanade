@@ -12,10 +12,11 @@ import 'context_menu.dart';
 import 'kanade_dialog.dart';
 import 'login_dialog.dart';
 import 'playlist_actions.dart';
+import 'sliding_segments.dart';
 import 'smooth_scroll.dart';
 import 'widgets.dart';
 
-/// 桌面宽屏的左侧栏：三个标签 + 我的歌单。实心卡片，不用玻璃（它不浮在内容上）。
+/// 桌面宽屏的左侧栏：标签和排行榜、最近播放、下载 + 我的歌单。实心卡片，不用玻璃（它不浮在内容上）。
 class DesktopSidebar extends StatelessWidget {
   const DesktopSidebar({
     super.key,
@@ -33,7 +34,7 @@ class DesktopSidebar extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelect;
 
-  /// 当前标签页最上面打开的歌单。它在侧栏里时选中底色落在它上面，三个标签都不亮。
+  /// 当前标签页最上面打开的歌单。它在侧栏里时选中底色落在它上面，上面的按钮都不亮。
   final String? openPlaylist;
   final void Function(PlaylistBrief) onOpenPlaylist;
   final void Function(UserInfo) onOpenProfile;
@@ -77,8 +78,16 @@ class _SidebarState extends State<_Sidebar> {
   int _request = 0;
   bool _onPlaylist = false;
 
+  /// false：自己创建的；true：收藏别人的。
+  bool _collected = false;
+  bool _creating = false;
+
   /// 选中底色已经完全淡出。
   bool _navGone = false;
+
+  /// 选中底色停在第几个按钮。开着侧栏歌单时不动：歌单换掉了侧栏页面，
+  /// 选中项会退回当前标签，跟过去就成了边滑边淡出。
+  late int _pill = widget.sidebar.selected;
   final _scroll = SmoothScrollController();
 
   @override
@@ -111,19 +120,38 @@ class _SidebarState extends State<_Sidebar> {
     );
   }
 
+  Future<void> _create() async {
+    if (_creating) return;
+    _creating = true;
+    try {
+      // 新建的歌单在「创建的」里，切过去才看得到
+      if (await createPlaylist(context) != null && mounted) {
+        setState(() => _collected = false);
+      }
+    } finally {
+      _creating = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
     final s = widget.sidebar;
-    final lists = _lists;
+    final user = widget.user;
+    final lists = user == null
+        ? null
+        : _lists?.where((p) => isCreatedBy(p, user) != _collected).toList();
     final open = s.openPlaylist;
     final onPlaylist =
         open != null && (lists?.any((p) => p.id == open) ?? false);
     _onPlaylist = onPlaylist;
     // 底色完全淡出后换标签不滑，直接在新位置淡入；还没淡完就照常滑过去
     final slide = !_navGone;
-    if (!onPlaylist) _navGone = false;
+    if (!onPlaylist) {
+      _navGone = false;
+      _pill = s.selected;
+    }
     return Material(
       color: scheme.surfaceContainer,
       borderRadius: BorderRadius.circular(20),
@@ -141,7 +169,7 @@ class _SidebarState extends State<_Sidebar> {
                   curve: Curves.easeOutCubic,
                   left: 0,
                   right: 0,
-                  top: s.selected * (_NavItem.height + _NavItem.gap),
+                  top: _pill * (_NavItem.height + _NavItem.gap),
                   height: _NavItem.height,
                   child: AnimatedOpacity(
                     opacity: onPlaylist ? 0 : 1,
@@ -179,14 +207,22 @@ class _SidebarState extends State<_Sidebar> {
                 child: Divider(height: 1, color: scheme.outlineVariant),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                child: Text(
-                  l.myPlaylists,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                  ),
+                padding: const EdgeInsets.fromLTRB(4, 0, 0, 6),
+                child: Row(
+                  children: [
+                    SlidingSegments(
+                      labels: [l.playlistsCreated, l.playlistsCollected],
+                      selected: _collected ? 1 : 0,
+                      onSelect: (i) => setState(() => _collected = i == 1),
+                      expand: false,
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: l.createPlaylist,
+                      icon: const Icon(Icons.add_rounded),
+                      onPressed: _create,
+                    ),
+                  ],
                 ),
               ),
               Expanded(
