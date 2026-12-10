@@ -169,35 +169,37 @@ class SongListPage extends StatelessWidget {
     }
   }
 
-  static Route<void> playlist(String id, String title) => keyedPage(
-    '$_playlistKey$id',
-    (context) => SongListPage(
-      title: title,
-      searchable: true,
-      downloadable: true,
-      load: () async {
-        final mine = context.read<LibraryController>().ownPlaylist(id);
-        final d = await api.getPlaylistDetail(id: id);
-        final owned = await mine;
-        final liked = owned != null && isLikedPlaylist(owned);
-        return (
-          title: d.title,
-          // “我喜欢”自带的封面是一张固定的红心图，铺满头部不好看，换成第一首歌的封面
-          cover: liked && d.songs.isNotEmpty
-              ? d.songs.first.coverUrl
-              : d.coverUrl,
-          creator: liked ? '' : d.creator,
-          creatorAvatar: liked ? '' : d.creatorAvatar,
-          creatorEuin: liked ? '' : d.creatorEuin,
-          favId: owned == null ? id : null,
-          period: '',
-          description: d.description,
-          songs: d.songs,
-          owned: owned,
-        );
-      },
-    ),
-  );
+  static Route<void> playlist(String id, String title, {bool rise = false}) =>
+      keyedPage(
+        '$_playlistKey$id',
+        rise: rise,
+        (context) => SongListPage(
+          title: title,
+          searchable: true,
+          downloadable: true,
+          load: () async {
+            final mine = context.read<LibraryController>().ownPlaylist(id);
+            final d = await api.getPlaylistDetail(id: id);
+            final owned = await mine;
+            final liked = owned != null && isLikedPlaylist(owned);
+            return (
+              title: d.title,
+              // “我喜欢”自带的封面是一张固定的红心图，铺满头部不好看，换成第一首歌的封面
+              cover: liked && d.songs.isNotEmpty
+                  ? d.songs.first.coverUrl
+                  : d.coverUrl,
+              creator: liked ? '' : d.creator,
+              creatorAvatar: liked ? '' : d.creatorAvatar,
+              creatorEuin: liked ? '' : d.creatorEuin,
+              favId: owned == null ? id : null,
+              period: '',
+              description: d.description,
+              songs: d.songs,
+              owned: owned,
+            );
+          },
+        ),
+      );
 
   /// 已经拿到的歌曲列表，比如推荐页某个区块的“查看全部”。
   static Route<void> songs(String title, List<Song> songs) => MaterialPageRoute(

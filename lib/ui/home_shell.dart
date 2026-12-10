@@ -126,7 +126,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       _sidebarRoutes[_tab] = depth.top;
       return;
     }
-    final route = SongListPage.playlist(p.id, p.title);
+    final route = SongListPage.playlist(p.id, p.title, rise: true);
     _sidebarRoutes[_tab] = route;
     nav.pushAndRemoveUntil(route, (r) => r.isFirst);
   }
@@ -254,6 +254,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       index: _tab,
       // 手机布局下面压着玻璃导航栏，滑动时每帧重画两整页太重，改成挪快照
       snapshot: !wide,
+      rise: wide,
       children: [
         _tabNavigator(0, const DiscoverPage()),
         _tabNavigator(1, const SearchPage()),
@@ -431,6 +432,7 @@ class _TabSwitcher extends StatefulWidget {
   const _TabSwitcher({
     required this.index,
     required this.snapshot,
+    required this.rise,
     required this.children,
   });
 
@@ -438,6 +440,9 @@ class _TabSwitcher extends StatefulWidget {
 
   /// 滑动期间滑走的页面画成一张快照来挪，它里面的小动画这 0.3 秒停住。
   final bool snapshot;
+
+  /// 侧栏布局：不横滑，新页面盖在旧页面上浮上来一小段同时淡入。
+  final bool rise;
   final List<Widget> children;
 
   @override
@@ -466,6 +471,7 @@ class _TabSwitcherState extends State<_TabSwitcher>
     super.didUpdateWidget(old);
     if (widget.index != old.index) {
       _from = old.index;
+      _slide.duration = Duration(milliseconds: widget.rise ? 200 : 300);
       _slide.forward(from: 0);
     }
   }
@@ -489,6 +495,10 @@ class _TabSwitcherState extends State<_TabSwitcher>
           final moving = _slide.isAnimating;
           final t = Curves.easeOutCubic.transform(_slide.value);
           final dir = to > _from ? 1.0 : -1.0;
+          final rise = widget.rise;
+          // Windows 会把图层偏移取整，不对齐像素时文字一抖一抖的
+          final dpr = MediaQuery.devicePixelRatioOf(context);
+          final dy = (40 * (1 - t) * dpr).roundToDouble() / dpr;
           // 只给滑走的页面拍快照。滑进来的页面刚显示，图片加载完、淡入开始都发生在这 0.3 秒里，
           // 拍成快照就要等滑完才一下子冒出来
           for (final (i, s) in _snapshots.indexed) {
@@ -497,27 +507,38 @@ class _TabSwitcherState extends State<_TabSwitcher>
           return Stack(
             fit: StackFit.expand,
             children: [
-              for (final (i, child) in widget.children.indexed)
+              // 新页面排在最上面，浮上来时盖住旧页面；带 key 换顺序不丢状态
+              for (final (i, child) in [
+                for (final (i, c) in widget.children.indexed)
+                  if (i != to) (i, c),
+                (to, widget.children[to]),
+              ])
                 // 每一层的结构保持不变，页面的状态才不会丢
                 Offstage(
+                  key: ValueKey(i),
                   offstage: i != to && !(moving && i == _from),
                   child: TickerMode(
                     enabled: i == to || (moving && i == _from),
                     child: FractionalTranslation(
-                      translation: Offset(
-                        i == to ? dir * (1 - t) : -dir * t,
-                        0,
-                      ),
-                      child: IgnorePointer(
-                        ignoring: i != to,
-                        // 滑动时只挪图层，不重绘页面内容。手机上的 Impeller 不缓存图层内容，
-                        // 还得靠快照才真的不重画；GlassSnapshot 让页面里的高画质玻璃（二级页的返回钮）在快照里对得上
-                        child: GlassSnapshot(
-                          controller: _snapshots[i],
-                          child: RepaintBoundary(
-                            child: GlassTransitionScope(
-                              animation: _slide,
-                              child: child,
+                      translation: rise
+                          ? Offset.zero
+                          : Offset(i == to ? dir * (1 - t) : -dir * t, 0),
+                      child: Transform.translate(
+                        offset: Offset(0, rise && i == to ? dy : 0),
+                        child: Opacity(
+                          opacity: rise && i == to ? t : 1,
+                          child: IgnorePointer(
+                            ignoring: i != to,
+                            // 滑动时只挪图层，不重绘页面内容。手机上的 Impeller 不缓存图层内容，
+                            // 还得靠快照才真的不重画；GlassSnapshot 让页面里的高画质玻璃（二级页的返回钮）在快照里对得上
+                            child: GlassSnapshot(
+                              controller: _snapshots[i],
+                              child: RepaintBoundary(
+                                child: GlassTransitionScope(
+                                  animation: _slide,
+                                  child: child,
+                                ),
+                              ),
                             ),
                           ),
                         ),
