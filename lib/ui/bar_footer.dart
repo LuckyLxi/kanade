@@ -50,11 +50,16 @@ class BarFooterMotion {
   /// 抬起时冲过头一点再回来（约 4px），落下时反过来往下沉一点再回来。
   static const _lift = Cubic(0.25, 1.45, 0.5, 1);
 
+  var _pixelRatio = 1.0;
+
+  // 对齐到整像素：玻璃边缘落在小数像素上，Windows 的 Skia 每种都要现编一次着色器（约 400ms）
+  double _snap(double v) => (v * _pixelRatio).roundToDouble() / _pixelRatio;
+
   /// 播放条底下现在多出来的高度。
-  double get extent => BarFooter.height * math.max(_curve.value, 0);
+  double get extent => _snap(BarFooter.height * math.max(_curve.value, 0));
 
   /// 落下回弹时播放条往下沉的距离。
-  double get sink => BarFooter.height * math.max(-_curve.value, 0);
+  double get sink => _snap(BarFooter.height * math.max(-_curve.value, 0));
 
   /// 这一排的内容；完全收回以后是 null。
   /// 收回时页面可能已经关掉，不再找它重建，接着用最后建好的那份，也不再接点击。
@@ -66,7 +71,8 @@ class BarFooterMotion {
     return built == null ? null : IgnorePointer(ignoring: !on, child: built);
   }
 
-  void sync(BarFooter? footer) {
+  void sync(BarFooter? footer, double pixelRatio) {
+    _pixelRatio = pixelRatio;
     if (footer != null) {
       _last = footer;
       controller.forward();

@@ -79,7 +79,7 @@ class _PlayerBarPageState extends State<PlayerBarPage>
     final mq = MediaQuery.of(context);
     final wide = mq.size.width >= 960;
     const gap = 12.0;
-    _footer.sync(BarFooter.of(_nav.currentState));
+    _footer.sync(BarFooter.of(_nav.currentState), mq.devicePixelRatio);
     final footerSpace = _footer.on ? BarFooter.height : 0.0;
     final barHeight =
         (wide ? DesktopPlayerBar.height : MiniPlayer.height) + footerSpace;

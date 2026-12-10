@@ -243,7 +243,10 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
       (p) => p.current != null,
     );
     _chrome.sync(hasSong: hasSong, nested: _nested);
-    _footer.sync(BarFooter.of(_keys[_tab].currentState));
+    _footer.sync(
+      BarFooter.of(_keys[_tab].currentState),
+      MediaQuery.devicePixelRatioOf(context),
+    );
     final footerSpace = _footer.on ? BarFooter.height : 0.0;
     final scheme = Theme.of(context).colorScheme;
     final destinations = _destinations(AppLocalizations.of(context));
