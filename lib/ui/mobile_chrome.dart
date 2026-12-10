@@ -15,7 +15,11 @@ import 'widgets.dart';
 /// 手机布局底部导航栏和播放条的动画状态。由外壳持有，宽窄布局来回切换时不丢。
 class MobileChromeMotion {
   MobileChromeMotion(TickerProvider vsync)
-    : shape = AnimationController.unbounded(vsync: vsync),
+    : _merge = _Edges(vsync),
+      _splitLeft = AnimationController.unbounded(vsync: vsync),
+      _splitRight = AnimationController.unbounded(vsync: vsync),
+      shift = AnimationController.unbounded(vsync: vsync),
+      _bump = AnimationController.unbounded(vsync: vsync),
       _fuse = _Edges(vsync),
       _drop = _Edges(vsync),
       absorb = AnimationController.unbounded(vsync: vsync),
@@ -31,8 +35,25 @@ class MobileChromeMotion {
   bool _hadSong = false;
   double _scrolled = 0;
 
-  /// 播放条的形状：0 胶囊，1 圆球。用弹簧驱动，会稍微冲过头再回来。
-  final AnimationController shape;
+  /// 收起的第一段：播放条往下移、收窄，融进导航栏（每条边 0 原位，1 导航栏胶囊的位置）。
+  final _Edges _merge;
+
+  /// 第二段：融进去的那块从导航栏胶囊右端被拉出来成圆球（0 和胶囊重合，1 圆球的位置）。
+  /// 右边先鼓出去，左边跟过去，离开胶囊时粘连拉出细脖子再断开。
+  final AnimationController _splitLeft, _splitRight;
+
+  /// 左边从胶囊右端那截（圆球大小）起步，而不是从胶囊左端：收起时只走这一小段，不在胶囊里干等。
+  /// 展开时换回从胶囊左端算，左边一路扫回去，播放条升起来时跟着往左展开。
+  bool _leftFromCap = false;
+
+  /// 上一帧导航栏胶囊的宽度，左边换起点时用来换算进度。
+  double _pillWidth = 0;
+
+  /// 导航栏往左让出圆球位置的程度（0 居中，1 和圆球一起居中）。
+  final AnimationController shift;
+
+  /// 播放条落进来时导航栏被压扁往下沉（正），被拉出来时往上拉长（负），静止是 0。
+  final AnimationController _bump;
 
   /// 进二级页面的第一段：播放条融进导航栏（每条边 0 原位，1 到导航栏胶囊的位置）。
   /// 四条边各挂一根弹簧：往哪边走哪条边先到，另一条慢半拍跟上，像橡皮筋。
@@ -51,12 +72,17 @@ class MobileChromeMotion {
   final AnimationController appear;
 
   double _shapeTarget = 0;
+  int _shapeRun = 0;
   bool _nestedShown = false;
   int _nestedRun = 0;
   bool _disposed = false;
 
   Listenable get animation => Listenable.merge([
-    shape,
+    ..._merge.all,
+    _splitLeft,
+    _splitRight,
+    shift,
+    _bump,
     ..._fuse.all,
     ..._drop.all,
     absorb,
@@ -64,17 +90,55 @@ class MobileChromeMotion {
     appear,
   ]);
 
-  static final _spring = SpringDescription.withDampingRatio(
+  // 往下融：左右两边比下边晚、也软，先被拉长再被吸窄；上边最软最晚，落进去时压扁
+  static final _mergeSide = SpringDescription.withDampingRatio(
     mass: 1,
-    stiffness: 420,
+    stiffness: 480,
     ratio: 0.72,
   );
-
-  /// 收成圆球慢一点，展开回胶囊还是用快的。
-  static final _springCollapse = SpringDescription.withDampingRatio(
+  static final _mergeTrail = SpringDescription.withDampingRatio(
     mass: 1,
-    stiffness: 190,
+    stiffness: 340,
+    ratio: 0.62,
+  );
+  // 圆球被拉出来：右边先鼓出去，到位时冲过头弹一下；
+  // 左边不冲过头，不然中间那截断开以后又会粘回导航栏
+  static final _splitLead = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 620,
+    ratio: 0.6,
+  );
+  static final _splitTrail = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 560,
+    ratio: 0.95,
+  );
+  // 缩回去时左边不能冲过头，不然会从导航栏左边鼓出来
+  static final _splitBack = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 720,
+    ratio: 1,
+  );
+  // 展开时播放条从导航栏里升起来，起步要快，不然圆球吸回去以后会停一下
+  static final _rise = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 700,
+    ratio: 0.7,
+  );
+  static final _settle = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 360,
+    ratio: 0.95,
+  );
+  static final _shiftSpring = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 400,
     ratio: 0.8,
+  );
+  static final _bumpSpring = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 520,
+    ratio: 0.42,
   );
 
   // 进二级页面的边弹簧：前导边硬一点先到，后跟边软一点、晚一点出发
@@ -111,7 +175,11 @@ class MobileChromeMotion {
 
   void dispose() {
     _disposed = true;
-    shape.dispose();
+    _merge.dispose();
+    _splitLeft.dispose();
+    _splitRight.dispose();
+    shift.dispose();
+    _bump.dispose();
     _fuse.dispose();
     _drop.dispose();
     absorb.dispose();
@@ -130,7 +198,9 @@ class MobileChromeMotion {
     if (hasSong && !_hadSong) {
       collapsed = touchPlatform;
       _shapeTarget = collapsed ? 1 : 0;
-      shape.value = _shapeTarget;
+      _shapeRun++;
+      _merge.value = shift.value = _shapeTarget;
+      _splitLeft.value = _splitRight.value = _shapeTarget;
       _nestedShown = nested;
       _fuse.value = _drop.value = absorb.value = nested ? 1 : 0;
       navFace.value = nested ? 0 : 1;
@@ -140,13 +210,79 @@ class MobileChromeMotion {
     final target = collapsed ? 1.0 : 0.0;
     if (target != _shapeTarget) {
       _shapeTarget = target;
-      _springTo(shape, target, target == 1 ? _springCollapse : _spring);
+      _runShape(target == 1);
     }
     if (nested != _nestedShown) {
       _nestedShown = nested;
       _runNested(nested);
     }
   }
+
+  /// 收起：播放条一边往下一边收窄，融进导航栏，下边先冲下去，左右两边和上边一个比一个晚、一个比一个软，
+  /// 落进去时导航栏被压一下；上边快落定时那块玻璃的右边从导航栏右端鼓出去，像导航栏被拉长，
+  /// 左边从胶囊右端那截跟过去，离开胶囊时粘连拉出细脖子断开成圆球。导航栏从一开始就往左让。
+  /// 展开：圆球的左边伸回导航栏、一路扫回胶囊左端，右边跟着被吸回去，还没吸完播放条就从导航栏上面升起来，
+  /// 导航栏被往上带一下。
+  Future<void> _runShape(bool collapse) async {
+    final run = ++_shapeRun;
+    bool live() => !_disposed && run == _shapeRun;
+    Future<bool> wait(int ms) async {
+      await Future<void>.delayed(Duration(milliseconds: ms));
+      return live();
+    }
+
+    if (collapse) {
+      _springTo(_merge.bottom, 1, _lead);
+      _springTo(shift, 1, _shiftSpring);
+      if (!await wait(15)) return;
+      _springTo(_merge.left, 1, _mergeSide);
+      _springTo(_merge.right, 1, _mergeSide);
+      if (!await wait(25)) return;
+      final top = _merge.top.value;
+      _springTo(_merge.top, 1, _mergeTrail);
+      unawaited(() async {
+        if (await _reached(_merge.top, top, 1, 0.6, live)) _kick(28);
+      }());
+      if (!await _reached(_merge.top, top, 1, 0.7, live)) return;
+      final right = _splitRight.value;
+      _springTo(_splitRight, 1, _splitLead);
+      // 鼓出去一截以后上下边已经贴住导航栏胶囊，左边换到胶囊右端起步的那一下藏在胶囊里
+      if (!await _reached(_splitRight, right, 1, 0.4, live)) return;
+      if (_splitLeft.value <= 0) _leftFromCap = true;
+      _springTo(_splitLeft, 1, _splitTrail);
+    } else {
+      _springTo(shift, 0, _shiftSpring);
+      if (_leftFromCap) {
+        // 换回从胶囊左端算，左边停在原地
+        final w = _pillWidth;
+        final x =
+            w -
+            MobileChrome._circleSize +
+            _splitLeft.value *
+                (MobileChrome._circleSize + MobileChrome._circleGap);
+        _leftFromCap = false;
+        _splitLeft.value = x / (w + MobileChrome._circleGap);
+      }
+      _springTo(_splitLeft, 0, _splitBack);
+      if (!await wait(15)) return;
+      final right = _splitRight.value;
+      _springTo(_splitRight, 0, _splitLead);
+      if (!await _reached(_splitRight, right, 0, 0.75, live)) return;
+      _kick(-20);
+      _springTo(_merge.top, 0, _rise);
+      if (!await wait(15)) return;
+      _springTo(_merge.left, 0, _mergeSide);
+      _springTo(_merge.right, 0, _mergeSide);
+      if (!await wait(25)) return;
+      // 下边不冲过头：播放条被压矮时封面会跟着放大，最后会一涨一缩
+      _springTo(_merge.bottom, 0, _settle);
+    }
+  }
+
+  /// 给导航栏一下冲量，它自己弹几下回到原样。
+  void _kick(double velocity) => _bump.animateWith(
+    SpringSimulation(_bumpSpring, _bump.value, 0, _bump.velocity + velocity),
+  );
 
   /// 进二级页面：播放条融进导航栏（导航栏缩小着被吸进去，两块玻璃粘成一块），
   /// 融到一半就往底部落。往下走时下边先到，上边慢半拍；圆球展开时左边先冲出去。
@@ -169,11 +305,11 @@ class MobileChromeMotion {
       if (!await wait(20)) return;
       final top = _fuse.top.value;
       _springTo(_fuse.top, 1, _trail);
-      if (!await _reached(_fuse.top, top, 1, 0.55, run)) return;
+      if (!await _reached(_fuse.top, top, 1, 0.55, live)) return;
       _springTo(_drop.bottom, 1, _dropLead);
       _springTo(_drop.left, 1, _side);
       _springTo(_drop.right, 1, _side);
-      if (!await _reached(_fuse.top, top, 1, 0.6, run)) return;
+      if (!await _reached(_fuse.top, top, 1, 0.6, live)) return;
       _springTo(_drop.top, 1, _dropTrail);
     } else {
       absorb.stop();
@@ -184,14 +320,14 @@ class MobileChromeMotion {
       if (!await wait(30)) return;
       final bottom = _drop.bottom.value;
       _springTo(_drop.bottom, 0, _dropTrail);
-      if (!await _reached(_drop.bottom, bottom, 0, 0.5, run)) return;
+      if (!await _reached(_drop.bottom, bottom, 0, 0.5, live)) return;
       final top = _fuse.top.value;
       _springTo(_fuse.top, 0, _lead);
       _springTo(_fuse.left, 0, round ? _trail : _side);
       _springTo(_fuse.right, 0, round ? _lead : _side);
-      if (!await _reached(_drop.bottom, bottom, 0, 0.55, run)) return;
+      if (!await _reached(_drop.bottom, bottom, 0, 0.55, live)) return;
       _springTo(_fuse.bottom, 0, _trail);
-      if (!await _reached(_fuse.top, top, 0, 0.5, run)) return;
+      if (!await _reached(_fuse.top, top, 0, 0.5, live)) return;
       _springTo(absorb, 0, _navBounce);
       navFace.animateTo(
         1,
@@ -216,20 +352,20 @@ class MobileChromeMotion {
   }
 
   /// 等 [c] 从 [from] 往 [to] 走到 [at] 成。它停下了、或者又开始了新的一轮，也不再等。
-  /// 返回这一轮是否还有效。
+  /// 返回这一轮（[live]）是否还有效。
   Future<bool> _reached(
     AnimationController c,
     double from,
     double to,
     double at,
-    int run,
+    bool Function() live,
   ) async {
     bool hit() =>
         (to - from).abs() < 1e-6 || (c.value - from) / (to - from) >= at;
     if (!hit() && c.isAnimating) {
       final done = Completer<void>();
       void check() {
-        if (run != _nestedRun || hit() || !c.isAnimating) {
+        if (!live() || hit() || !c.isAnimating) {
           if (!done.isCompleted) done.complete();
         }
       }
@@ -238,7 +374,7 @@ class MobileChromeMotion {
       await done.future;
       c.removeListener(check);
     }
-    return !_disposed && run == _nestedRun;
+    return live();
   }
 
   /// 上下滑页面（手指拖动的）超过一点距离就该收起播放条。
@@ -403,7 +539,6 @@ class MobileChrome extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([m.animation, footer.controller]),
       builder: (context, _) {
-        final s = m.shape.value;
         final footerChild = footer.build(context);
         final footerExtent = footerChild == null ? 0.0 : footer.extent;
         // 整体进度看上下两条边的平均
@@ -416,9 +551,15 @@ class MobileChrome extends StatelessWidget {
           1.0,
         );
         final a = m.appear.value;
-        final round = s.clamp(0.0, 1.0);
-        // 收成圆球时导航栏往左让，和圆球一起居中；圆球和导航栏的玻璃胶囊一样高、对齐
-        final shift = s * Curves.easeOutCubic.transform(a);
+        final merge = ((m._merge.top.value + m._merge.bottom.value) / 2).clamp(
+          0.0,
+          1.0,
+        );
+        final sl = m._splitLeft.value, sr = m._splitRight.value;
+        // 左边过半，这块已经差不多是导航栏旁边的圆球了
+        final round = sl > 0.5;
+        // 收起时导航栏往左让，和圆球一起居中；圆球和导航栏的玻璃胶囊一样高、对齐
+        final shift = m.shift.value * Curves.easeOutCubic.transform(a);
         final navCentered = (screenWidth - navWidth) / 2;
         final navGrouped =
             (screenWidth -
@@ -458,8 +599,46 @@ class MobileChrome extends StatelessWidget {
           screenWidth - 32,
           MiniPlayer.height + footerExtent,
         );
-        // 一级页面里的样子（胶囊 / 圆球）→ 融成导航栏那块 → 落成底部胶囊，每条边各走各的
-        final start = Rect.lerp(capsule, circle, s)!;
+        // 播放条落进来时导航栏被压扁、往下沉，被拉出去时往上拉长
+        final b = m._bump.value;
+        final squashed = Rect.fromCenter(
+          center: pill.center.translate(0, 3 * b),
+          width: pill.width * (1 + 0.04 * b),
+          height: pill.height * (1 - 0.09 * b),
+        );
+        m._pillWidth = pill.width;
+        // 一级页面里的样子：胶囊往下融进导航栏胶囊，再从胶囊右端被拉出来成圆球。
+        // 鼓出去以后上下边钉在导航栏胶囊上，露在外面的那截和导航栏一样高，像导航栏被拉长
+        final pin = (sr / 0.3).clamp(0.0, 1.0);
+        final start = Rect.fromLTRB(
+          lerpDouble(
+            m._leftFromCap
+                ? squashed.right - _circleSize
+                : lerpDouble(capsule.left, squashed.left, m._merge.left.value)!,
+            circle.left,
+            sl,
+          )!,
+          lerpDouble(
+            lerpDouble(capsule.top, squashed.top, m._merge.top.value)!,
+            squashed.top,
+            pin,
+          )!,
+          lerpDouble(
+            lerpDouble(capsule.right, squashed.right, m._merge.right.value)!,
+            circle.right,
+            sr,
+          )!,
+          lerpDouble(
+            lerpDouble(capsule.bottom, squashed.bottom, m._merge.bottom.value)!,
+            squashed.bottom,
+            pin,
+          )!,
+        );
+        // 左边离开胶囊右端以后粘连还在，拉出一截细脖子，缝拉到圆球停下的位置时退完、断开；
+        // 缩回去时碰到胶囊前细脖子先连上
+        final pinch = ((start.left - squashed.right + 4) / (_circleGap + 4))
+            .clamp(0.0, 1.0);
+        // 一级页面里的样子 → 融成导航栏那块 → 落成底部胶囊，每条边各走各的
         double edge(
           double a,
           double b,
@@ -501,15 +680,24 @@ class MobileChrome extends StatelessWidget {
           math.max(left, right),
           math.max(top, bottomEdge),
         );
-        // 歌名和按钮：收成圆、融合时淡掉，落到底部时再错开出来；返回时等它和导航栏快分开了才出来
+        // 歌名和按钮：往下融、融进二级页面时淡掉，落到底部时再错开出来；返回时等它和导航栏快分开了才出来
         final face = math.max(
-          (1 - round / 0.4).clamp(0.0, 1.0) *
+          (1 - merge / 0.3).clamp(0.0, 1.0) *
               (1 - const Interval(0, 0.25).transform(f)),
           const Interval(0.35, 0.85).transform(d),
         );
-        // 从圆球融进去时封面先待在右端，融到一半快速挪到左端
+        // 封面往下融时跟着淡掉，不压在导航栏的图标上；圆球快断开时再出现
+        final cover = math.max(
+          math.max(
+            (1 - merge / 0.3).clamp(0.0, 1.0),
+            const Interval(0.7, 1).transform(sl.clamp(0.0, 1.0)),
+          ),
+          const Interval(0.35, 0.85).transform(d),
+        );
+        // 被拉出来的途中封面待在右端（圆球那头）；从圆球融进二级页面时，融到一半快速挪到左端
+        // 跟左边走：右边缩回去时会来回弹，跟它走封面会被往右拽两下
         final coverShift =
-            round *
+            (sl / 0.5).clamp(0.0, 1.0) *
             (1 -
                 const Interval(0.4, 0.8, curve: Curves.easeInOut).transform(f));
         // 有播放条时导航栏缩小着被吸进去，落到底部时藏进胶囊里；没有播放条就像原来一样整条往下滑走
@@ -517,12 +705,12 @@ class MobileChrome extends StatelessWidget {
         if (hasSong) {
           final k = m.absorb.value;
           final sx = lerpDouble(1, 0.78, k)!, sy = lerpDouble(1, 0.8, k)!;
-          final ox = bar.center.dx, oy = pill.center.dy + 4 * k;
+          final ox = bar.center.dx, oy = squashed.center.dy + 4 * k;
           final absorbed = Rect.fromLTRB(
-            ox + (pill.left - ox) * sx,
-            oy + (pill.top - pill.center.dy) * sy,
-            ox + (pill.right - ox) * sx,
-            oy + (pill.bottom - pill.center.dy) * sy,
+            ox + (squashed.left - ox) * sx,
+            oy + (squashed.top - squashed.center.dy) * sy,
+            ox + (squashed.right - ox) * sx,
+            oy + (squashed.bottom - squashed.center.dy) * sy,
           );
           navRect = Rect.lerp(absorbed, bar.deflate(4), d)!;
         } else {
@@ -543,12 +731,16 @@ class MobileChrome extends StatelessWidget {
                 1 - const Interval(0.2, 0.6).transform(f),
               )
             : 1.0;
-        // 同一个玻璃层里两块玻璃靠近时才开始粘连，一级页面里分开的时候不粘。
+        // 同一个玻璃层里两块玻璃靠近时才开始粘连，一级页面里分开的时候不粘：
+        // 圆球和导航栏之间按 pinch 断开、接上。
         // 落成底部胶囊的最后一段粘连退掉：缩在里面 4 像素的导航栏会把轮廓撑大近 3 像素，
         // 播放页从播放条本身的大小变形出来，拖动时下半段会露出一圈多出来的玻璃
         final blend =
             18 *
-            (f / 0.15).clamp(0.0, 1.0) *
+            math.max(
+              (f / 0.15).clamp(0.0, 1.0),
+              (merge / 0.15).clamp(0.0, 1.0) * (1 - pinch),
+            ) *
             (1 - const Interval(0.85, 1).transform(d));
         var opacity = 1.0;
         if (a < 1) {
@@ -556,7 +748,7 @@ class MobileChrome extends StatelessWidget {
           final seed = Rect.fromCircle(
             center: d > 0.5
                 ? bottom.centerRight - const Offset(MiniPlayer.height / 2, 0)
-                : s > 0.5
+                : round
                 ? Offset(pill.right - _circleSize / 2, pill.center.dy)
                 : capsule.centerRight - const Offset(MiniPlayer.height / 2, 0),
             radius: 12,
@@ -569,18 +761,23 @@ class MobileChrome extends StatelessWidget {
             if (hasSong)
               Positioned.fromRect(
                 rect: bar,
-                child: Opacity(
-                  opacity: opacity,
-                  child: MiniPlayer(
-                    round: s > 0.5 && f < 0.5,
-                    faceOpacity: face,
-                    coverShift: coverShift,
-                    capsuleWidth: capsule.width,
-                    grouped: _blendGlass,
-                    faceStagger: f > 0.001 || d > 0.001,
-                    footer: footerChild,
-                    footerExtent: footerExtent,
-                    onExpand: onExpand,
+                // 融在导航栏胶囊里、圆球还没分出来时不挡导航栏的点击
+                child: IgnorePointer(
+                  ignoring: !round && merge > 0.5 && f < 0.5,
+                  child: Opacity(
+                    opacity: opacity,
+                    child: MiniPlayer(
+                      round: round && f < 0.5,
+                      faceOpacity: face,
+                      coverOpacity: cover,
+                      coverShift: coverShift,
+                      capsuleWidth: capsule.width,
+                      grouped: _blendGlass,
+                      faceStagger: f > 0.001 || d > 0.001,
+                      footer: footerChild,
+                      footerExtent: footerExtent,
+                      onExpand: onExpand,
+                    ),
                   ),
                 ),
               ),

@@ -29,6 +29,7 @@ class MiniPlayer extends StatefulWidget {
     super.key,
     this.round = false,
     this.faceOpacity = 1,
+    this.coverOpacity = 1,
     this.coverShift = 0,
     this.capsuleWidth,
     this.onExpand,
@@ -62,6 +63,9 @@ class MiniPlayer extends StatefulWidget {
 
   final bool round;
   final double faceOpacity;
+
+  /// 封面的显示程度：融进导航栏的途中藏起来，不压在导航栏的图标上。
+  final double coverOpacity;
   final double coverShift;
 
   /// 胶囊状态的宽度。歌名按它排版，收成圆的途中只被裁掉，不会重新换行。
@@ -328,18 +332,21 @@ class _MiniPlayerState extends State<MiniPlayer> with TickerProviderStateMixin {
                               top: (h - d) / 2,
                               width: d,
                               height: d,
-                              child: KeyedSubtree(
-                                key: _anchor.coverKey,
-                                child: Cover(
-                                  song.coverUrl,
-                                  size: d,
-                                  // 胶囊里是圆角方形，收成圆球时跟着变圆，不然四角会被圆球裁掉
-                                  radius: lerpDouble(
-                                    MiniPlayer._coverRadius,
-                                    d / 2,
-                                    widget.coverShift,
-                                  )!,
-                                  keepPrevious: true,
+                              child: Opacity(
+                                opacity: widget.coverOpacity.clamp(0.0, 1.0),
+                                child: KeyedSubtree(
+                                  key: _anchor.coverKey,
+                                  child: Cover(
+                                    song.coverUrl,
+                                    size: d,
+                                    // 胶囊里是圆角方形，收成圆球时跟着变圆，不然四角会被圆球裁掉
+                                    radius: lerpDouble(
+                                      MiniPlayer._coverRadius,
+                                      d / 2,
+                                      widget.coverShift,
+                                    )!,
+                                    keepPrevious: true,
+                                  ),
                                 ),
                               ),
                             ),
