@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../auth/auth_controller.dart';
 import '../data/data_ext.dart';
+import '../settings/audio_settings.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'audio_effects.dart';
@@ -135,10 +136,20 @@ class _PlayLog {
 }
 
 /// 播放队列、播放状态和展示元数据，持有 media_kit 的 [Player]。
+typedef _AudioState = ({
+  double volume,
+  Duration fade,
+  bool float,
+  bool normalize,
+  bool eq,
+  List<double> bands,
+});
+
 class PlayerController extends ChangeNotifier {
   /// [isLiked] 给智能随机加分用。
   PlayerController(
     this._auth, {
+    required this.audio,
     this.loadDisplayMetadata = true,
     Player? player,
     this._isLiked,
@@ -146,6 +157,8 @@ class PlayerController extends ChangeNotifier {
            player ??
            Player(configuration: const PlayerConfiguration(title: 'Kanade')) {
     _auth.addListener(_onAuthChanged);
+    _applied = _audioState();
+    audio.addListener(_onAudioChanged);
     _restoreSession();
     _subs.addAll([
       _player.stream.playing.listen((v) {
@@ -193,9 +206,9 @@ class PlayerController extends ChangeNotifier {
         notifyListeners();
       }),
     ]);
-    if (volume != 100) unawaited(_player.setVolume(volume));
-    if (floatOutput) _effects.queueFloat();
-    if (eqEnabled) _effects.queueEq();
+    if (audio.volume != 100) unawaited(_player.setVolume(audio.volume));
+    if (audio.floatOutput) _effects.queueFloat();
+    if (audio.eqEnabled) _effects.queueEq();
     if (Platform.isWindows) {
       // 退出时窗口直接关掉，走不到 dispose
       _exitListener = AppLifecycleListener(
@@ -208,43 +221,18 @@ class PlayerController extends ChangeNotifier {
   }
 
   final AuthController _auth;
+  final AudioSettings audio;
   final bool loadDisplayMetadata;
   final _sessionStore = PlayerSessionStore();
   static const _defaultQualityKey = 'default_quality';
   static const _modeKey = 'play_mode';
   static const _smartShuffleKey = 'smart_shuffle';
   static const _recommendKey = 'liked_recommend';
-  static const _volumeKey = 'volume';
-  static const _fadeKey = 'song_fade_seconds';
   static const _sleepAfterSongKey = 'sleep_after_song';
-  static const _floatOutputKey = 'audio_float_output';
-  static const _normalizeVolumeKey = 'volume_normalize';
-  static const _eqEnabledKey = 'eq_enabled';
-  static const _eqBandsKey = 'eq_bands';
-
-  /// 均衡器每段的中心频率（Hz），一段一个倍频程。
-  static const eqFrequencies = [
-    31,
-    62,
-    125,
-    250,
-    500,
-    1000,
-    2000,
-    4000,
-    8000,
-    16000,
-  ];
-  static const eqMaxDb = 12.0;
 
   List<Song> queue = [];
   int index = -1;
   Song? get current => index >= 0 && index < queue.length ? queue[index] : null;
-
-  /// 播放过渡时长；暂停和继续时的渐变最多 1 秒。
-  Duration fade = Duration(
-    seconds: int.tryParse(api.getPref(key: _fadeKey) ?? '') ?? 0,
-  );
 
   /// 默认音质用于启动和后续切歌，当前音源的档位见 actualQuality。
   Quality defaultQuality =
@@ -287,38 +275,11 @@ class PlayerController extends ChangeNotifier {
   ChorusRange? chorus;
   PlayerError? error;
 
-  /// 音量 0–100，重启后恢复上次的值。
-  double volume = (double.tryParse(api.getPref(key: _volumeKey) ?? '') ?? 100)
-      .clamp(0, 100);
-
   /// 定时关闭时间；仅存于内存，等待当前歌曲结束时可以早于现在。
   DateTime? sleepAt;
 
   /// 定时到了先把当前这首放完再停。
   bool sleepAfterSong = api.getPref(key: _sleepAfterSongKey) == 'true';
-
-  /// 以 32 位浮点格式交给系统音频输出。Windows 共享模式本来就是浮点，只在 Android 上有用。
-  bool floatOutput =
-      Platform.isAndroid && api.getPref(key: _floatOutputKey) == 'true';
-
-  /// 按 QQ 音乐给的响度修正值把每首歌调到差不多响，见 [Song.gainDb]。
-  bool normalizeVolume = api.getPref(key: _normalizeVolumeKey) == 'true';
-
-  bool eqEnabled = api.getPref(key: _eqEnabledKey) == 'true';
-
-  /// 每段的增益（dB），和 [eqFrequencies] 一一对应。
-  List<double> eqBands = _readEqBands();
-
-  static List<double> _readEqBands() {
-    final saved = api.getPref(key: _eqBandsKey)?.split(',');
-    final bands = saved?.map(double.tryParse).toList();
-    if (bands == null ||
-        bands.length != eqFrequencies.length ||
-        bands.contains(null)) {
-      return List.filled(eqFrequencies.length, 0);
-    }
-    return [for (final b in bands) b!.clamp(-eqMaxDb, eqMaxDb)];
-  }
 
   int _metadataToken = 0;
   int _qualitiesToken = 0;
@@ -461,42 +422,49 @@ class PlayerController extends ChangeNotifier {
   final _random = Random();
   late final _effects = MpvAudioEffects(
     _player,
-    float: () => floatOutput,
-    eqEnabled: () => eqEnabled,
-    eqBands: () => eqBands,
-    eqFrequencies: eqFrequencies,
-    onFloatFailed: (applied) {
-      floatOutput = applied;
-      api.setPref(key: _floatOutputKey, value: '$applied');
-      notifyListeners();
-    },
-    onEqFailed: (applied) {
-      if (eqEnabled == applied) return;
-      eqEnabled = applied;
-      api.setPref(key: _eqEnabledKey, value: '$applied');
-      notifyListeners();
-    },
+    float: () => audio.floatOutput,
+    eqEnabled: () => audio.eqEnabled,
+    eqBands: () => audio.eqBands,
+    eqFrequencies: AudioSettings.eqFrequencies,
+    onFloatFailed: audio.setFloatOutput,
+    onEqFailed: audio.setEqEnabled,
   );
 
   late final _volumeFade = VolumeFade(
     _player,
-    fade: () => fade,
-    volume: () => volume,
+    fade: () => audio.fade,
+    volume: () => audio.volume,
   );
+
+  /// 上次交给播放器的设置，[_onAudioChanged] 只处理变了的。
+  late _AudioState _applied;
+
+  _AudioState _audioState() => (
+    volume: audio.volume,
+    fade: audio.fade,
+    float: audio.floatOutput,
+    normalize: audio.normalizeVolume,
+    eq: audio.eqEnabled,
+    bands: audio.eqBands,
+  );
+
+  void _onAudioChanged() {
+    final was = _applied;
+    final now = _applied = _audioState();
+    if (now.volume != was.volume) unawaited(_volumeFade.apply());
+    // 播放过渡时长改了，从当前进度起生效
+    if (now.fade != was.fade) _volumeFade.follow();
+    if (now.float != was.float) _effects.queueFloat(reload: true);
+    if (now.normalize != was.normalize) _normalizeChanged();
+    if (now.eq != was.eq) _effects.queueEq();
+    if (!identical(now.bands, was.bands)) _eqBandsChanged();
+  }
 
   /// 淡出后新歌没换成（取不到音源、跳过也都失败）：旧歌还在放，音量和进度重新跟着它走，
   /// 不然它静音放下去、放完也不切歌。
   void _releaseHold() {
     // 淡出期间旧歌放完的事件被忽略了
     if (_volumeFade.release() && _player.state.completed) _onCompleted();
-  }
-
-  /// 设置里改播放过渡时长，从当前进度起生效。
-  void setFade(Duration d) {
-    fade = d;
-    api.setPref(key: _fadeKey, value: '${d.inSeconds}');
-    _volumeFade.follow();
-    notifyListeners();
   }
 
   /// 上次的队列是启动时恢复出来的，还没取过音源：按播放键时才真正打开。
@@ -1498,22 +1466,6 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Timer? _volumeSave;
-
-  Future<void> setVolume(double v) {
-    volume = v.clamp(0, 100);
-    // 拖动音量时每帧都会调到这里，停下来再写库
-    _volumeSave?.cancel();
-    _volumeSave = Timer(const Duration(milliseconds: 400), _saveVolume);
-    notifyListeners();
-    return _volumeFade.apply();
-  }
-
-  void _saveVolume() {
-    _volumeSave = null;
-    api.setPref(key: _volumeKey, value: volume.toStringAsFixed(1));
-  }
-
   Timer? _sleepTimer;
 
   /// 已经到点，在等当前这首放完。
@@ -1541,16 +1493,7 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setFloatOutput(bool v) {
-    floatOutput = v;
-    api.setPref(key: _floatOutputKey, value: '$v');
-    _effects.queueFloat(reload: true);
-    notifyListeners();
-  }
-
-  void setNormalizeVolume(bool v) {
-    normalizeVolume = v;
-    api.setPref(key: _normalizeVolumeKey, value: '$v');
+  void _normalizeChanged() {
     final song = current;
     // 换歌途中旧歌还在放，交给 [_open] 按新设置调
     if (song != null && !loading) {
@@ -1560,12 +1503,11 @@ class PlayerController extends ChangeNotifier {
         }),
       );
     }
-    notifyListeners();
   }
 
   /// 列表里没带响度的歌（旧版本存的队列等）去歌曲信息里补；最多等 1 秒，免得断网时卡住换歌。
   Future<double> _gainOf(Song song) async {
-    if (!normalizeVolume) return 0;
+    if (!audio.normalizeVolume) return 0;
     if (song.gainDb != 0 || isLocalSong(song)) return song.gainDb;
     try {
       return await api
@@ -1577,20 +1519,10 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> _applyGain(double db) =>
-      _effects.applyGain(normalizeVolume ? db : 0);
+      _effects.applyGain(audio.normalizeVolume ? db : 0);
 
-  void setEqEnabled(bool v) {
-    eqEnabled = v;
-    api.setPref(key: _eqEnabledKey, value: '$v');
-    _effects.queueEq();
-    notifyListeners();
-  }
-
-  /// 拖动滑条时每帧都会调。
-  void setEqBands(List<double> bands) {
-    eqBands = List.of(bands);
-    _eqSave?.cancel();
-    _eqSave = Timer(const Duration(milliseconds: 400), _saveEqBands);
+  /// 拖动均衡器滑条时每帧都会调。
+  void _eqBandsChanged() {
     // 放着歌每换一次滤镜都可能顿一下，拖动时最多 0.1 秒换一次，停手后再补上最后的值
     if (_eqThrottle == null) {
       _effects.queueEq();
@@ -1599,19 +1531,9 @@ class PlayerController extends ChangeNotifier {
         _effects.queueEq();
       });
     }
-    notifyListeners();
   }
 
-  Timer? _eqSave;
   Timer? _eqThrottle;
-
-  void _saveEqBands() {
-    _eqSave = null;
-    api.setPref(
-      key: _eqBandsKey,
-      value: eqBands.map((b) => b.toStringAsFixed(1)).join(','),
-    );
-  }
 
   void _clearSleep() {
     _sleepTimer?.cancel();
@@ -1672,15 +1594,8 @@ class PlayerController extends ChangeNotifier {
     ++_token;
     _volumeFade.dispose();
     _sleepTimer?.cancel();
-    if (_volumeSave != null) {
-      _volumeSave!.cancel();
-      _saveVolume();
-    }
     _eqThrottle?.cancel();
-    if (_eqSave != null) {
-      _eqSave!.cancel();
-      _saveEqBands();
-    }
+    audio.removeListener(_onAudioChanged);
     for (final s in _subs) {
       s.cancel();
     }

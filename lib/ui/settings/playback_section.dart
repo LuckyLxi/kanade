@@ -24,12 +24,12 @@ class _PlaybackSectionState extends State<_PlaybackSection> {
     final defaultQuality = context.select<PlayerController, Quality>(
       (p) => p.defaultQuality,
     );
-    final fade = context.select<PlayerController, int>((p) => p.fade.inSeconds);
-    final floatOutput = context.select<PlayerController, bool>(
-      (p) => p.floatOutput,
+    final fade = context.select<AudioSettings, int>((a) => a.fade.inSeconds);
+    final floatOutput = context.select<AudioSettings, bool>(
+      (a) => a.floatOutput,
     );
-    final normalizeVolume = context.select<PlayerController, bool>(
-      (p) => p.normalizeVolume,
+    final normalizeVolume = context.select<AudioSettings, bool>(
+      (a) => a.normalizeVolume,
     );
     final smartShuffle = context.select<PlayerController, bool>(
       (p) => p.smartShuffle,
@@ -37,9 +37,7 @@ class _PlaybackSectionState extends State<_PlaybackSection> {
     final recommendInLiked = context.select<PlayerController, bool>(
       (p) => p.recommendInLiked,
     );
-    final eqEnabled = context.select<PlayerController, bool>(
-      (p) => p.eqEnabled,
-    );
+    final eqEnabled = context.select<AudioSettings, bool>((a) => a.eqEnabled);
     return _Group(
       widget.frame,
       rows: [
@@ -66,9 +64,8 @@ class _PlaybackSectionState extends State<_PlaybackSection> {
             for (final s in _fades)
               _Segment(
                 selected: s == fade,
-                onTap: () => context.read<PlayerController>().setFade(
-                  Duration(seconds: s),
-                ),
+                onTap: () =>
+                    context.read<AudioSettings>().setFade(Duration(seconds: s)),
                 child: Text(_fadeText(l, s)),
               ),
           ],
@@ -100,12 +97,12 @@ class _PlaybackSectionState extends State<_PlaybackSection> {
           icon: Icons.volume_up_outlined,
           title: l.normalizeVolume,
           hint: l.normalizeVolumeHint,
-          onTap: () => context.read<PlayerController>().setNormalizeVolume(
+          onTap: () => context.read<AudioSettings>().setNormalizeVolume(
             !normalizeVolume,
           ),
           trailing: KanadeSwitch(
             value: normalizeVolume,
-            onChanged: context.read<PlayerController>().setNormalizeVolume,
+            onChanged: context.read<AudioSettings>().setNormalizeVolume,
           ),
         ),
         _Item(
@@ -121,10 +118,10 @@ class _PlaybackSectionState extends State<_PlaybackSection> {
             title: l.floatOutput,
             hint: l.floatOutputHint,
             onTap: () =>
-                context.read<PlayerController>().setFloatOutput(!floatOutput),
+                context.read<AudioSettings>().setFloatOutput(!floatOutput),
             trailing: KanadeSwitch(
               value: floatOutput,
-              onChanged: context.read<PlayerController>().setFloatOutput,
+              onChanged: context.read<AudioSettings>().setFloatOutput,
             ),
           ),
       ],

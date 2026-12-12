@@ -94,7 +94,7 @@ Future<(PlayerController, NavigatorState)> launchWithSong(
   });
   // 测试里静音。改的是数据库副本，不会把用户的音量留成 0
   await tester.runAsync(() async {
-    await player.setVolume(0);
+    player.audio.setVolume(0);
     final playing = player.playList(songs!, 0);
     await onPlay?.call();
     await playing;

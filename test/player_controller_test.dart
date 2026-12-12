@@ -10,6 +10,7 @@ import 'package:kanade/player/player_error.dart';
 import 'package:kanade/player/player_session_store.dart';
 import 'package:kanade/player/smart_shuffle.dart'
     show smartShuffleEarlySkipSecs;
+import 'package:kanade/settings/audio_settings.dart';
 import 'package:kanade/src/rust/api/types.dart';
 import 'package:kanade/src/rust/frb_generated.dart';
 import 'package:media_kit/media_kit.dart';
@@ -238,8 +239,9 @@ class _Engine implements Player {
     opened.add(media);
   }
 
+  final volumes = <double>[];
   @override
-  Future<void> setVolume(double volume) async {}
+  Future<void> setVolume(double volume) async => volumes.add(volume);
   @override
   Future<void> dispose() async {
     disposed = true;
@@ -260,7 +262,7 @@ void main() {
   void create() {
     auth = AuthController(watchSession: false);
     engine = _Engine();
-    player = PlayerController(auth, player: engine);
+    player = PlayerController(auth, audio: AudioSettings(), player: engine);
   }
 
   void close() {
@@ -459,6 +461,7 @@ void main() {
     final engine = _Engine();
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: engine,
       loadDisplayMetadata: false,
     );
@@ -487,6 +490,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -508,6 +512,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -531,6 +536,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -563,6 +569,7 @@ void main() {
       api.reset();
       final player = PlayerController(
         auth,
+        audio: AudioSettings(),
         player: _Engine(),
         loadDisplayMetadata: false,
       );
@@ -591,6 +598,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -648,6 +656,7 @@ void main() {
       engine = _Engine();
       player = PlayerController(
         auth,
+        audio: AudioSettings(),
         player: engine,
         loadDisplayMetadata: false,
         isLiked: (s) => likedNow.contains(s.mid),
@@ -881,6 +890,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -905,6 +915,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -927,6 +938,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -950,6 +962,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -982,6 +995,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -1009,6 +1023,7 @@ void main() {
     final engine = _Engine();
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: engine,
       loadDisplayMetadata: false,
     );
@@ -1038,6 +1053,7 @@ void main() {
       engine = _Engine();
       player = PlayerController(
         auth,
+        audio: AudioSettings(),
         player: engine,
         loadDisplayMetadata: false,
       );
@@ -1089,6 +1105,7 @@ void main() {
     final engine = _Engine();
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: engine,
       loadDisplayMetadata: false,
     );
@@ -1116,6 +1133,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -1137,6 +1155,7 @@ void main() {
     final auth = AuthController(watchSession: false);
     final player = PlayerController(
       auth,
+      audio: AudioSettings(),
       player: _Engine(),
       loadDisplayMetadata: false,
     );
@@ -1153,5 +1172,29 @@ void main() {
     player.playNext(_song(5));
     await player.next();
     expect(player.current?.mid, 'm5');
+  });
+
+  testWidgets('volume reaches the engine without notifying the player', (
+    tester,
+  ) async {
+    final auth = AuthController(watchSession: false);
+    final audio = AudioSettings();
+    final engine = _Engine();
+    final player = PlayerController(
+      auth,
+      audio: audio,
+      player: engine,
+      loadDisplayMetadata: false,
+    );
+    var notified = 0;
+    player.addListener(() => notified++);
+    addTearDown(() {
+      player.dispose();
+      audio.dispose();
+      auth.dispose();
+    });
+    audio.setVolume(30);
+    expect(engine.volumes.last, 30);
+    expect(notified, 0);
   });
 }

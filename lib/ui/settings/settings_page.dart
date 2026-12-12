@@ -12,6 +12,7 @@ import '../../desktop/desktop_settings.dart';
 import '../../download/download_controller.dart';
 import '../../l10n/l10n_ext.dart';
 import '../../player/player_controller.dart';
+import '../../settings/audio_settings.dart';
 import '../../settings/locale_controller.dart';
 import '../../settings/lyric_settings.dart';
 import '../../settings/lyrics_window_settings.dart';

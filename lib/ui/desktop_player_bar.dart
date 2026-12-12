@@ -8,6 +8,7 @@ import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
 import '../library/library_controller.dart';
 import '../player/player_controller.dart';
+import '../settings/audio_settings.dart';
 import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'bar_footer.dart';
@@ -658,10 +659,8 @@ class _VolumeControlState extends State<_VolumeControl>
 
   void _onRamp() {
     final t = Curves.easeOutCubic.transform(_ramp.value);
-    unawaited(
-      context.read<PlayerController>().setVolume(
-        _rampFrom + (_rampTo - _rampFrom) * t,
-      ),
+    context.read<AudioSettings>().setVolume(
+      _rampFrom + (_rampTo - _rampFrom) * t,
     );
   }
 
@@ -684,7 +683,7 @@ class _VolumeControlState extends State<_VolumeControl>
   bool _overThumb(Offset local) {
     final box = _sliderKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return false;
-    final volume = context.read<PlayerController>().volume;
+    final volume = context.read<AudioSettings>().volume;
     final center = Offset(_thumbX(volume), box.size.height / 2);
     return (local - center).distance <= _thumbHoverRadius;
   }
@@ -706,11 +705,11 @@ class _VolumeControlState extends State<_VolumeControl>
     }
   }
 
-  void _toggleMute(PlayerController p) {
+  void _toggleMute(AudioSettings a) {
     final double target;
-    if (!_muted(p.volume)) {
+    if (!_muted(a.volume)) {
       // 取消静音还没滑完又点了静音，记下要回到的音量而不是半路的值
-      final before = _ramp.isAnimating ? _rampTo : p.volume;
+      final before = _ramp.isAnimating ? _rampTo : a.volume;
       api.setPref(key: _unmutedVolumeKey, value: before.toStringAsFixed(1));
       target = 0;
     } else {
@@ -719,7 +718,7 @@ class _VolumeControlState extends State<_VolumeControl>
       target = saved ?? 50;
     }
     setState(() {
-      _rampFrom = p.volume;
+      _rampFrom = a.volume;
       _rampTo = target;
     });
     unawaited(_ramp.forward(from: 0));
@@ -727,8 +726,8 @@ class _VolumeControlState extends State<_VolumeControl>
 
   @override
   Widget build(BuildContext context) {
-    final p = context.read<PlayerController>();
-    final volume = context.select<PlayerController, double>((p) => p.volume);
+    final audio = context.read<AudioSettings>();
+    final volume = context.select<AudioSettings, double>((a) => a.volume);
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final muted = _muted(volume);
@@ -741,7 +740,7 @@ class _VolumeControlState extends State<_VolumeControl>
         children: [
           IconButton(
             tooltip: muted ? l.unmute : l.mute,
-            onPressed: () => _toggleMute(p),
+            onPressed: () => _toggleMute(audio),
             iconSize: 20,
             padding: EdgeInsets.zero,
             constraints: BoxConstraints.tight(const Size.square(32)),
@@ -791,7 +790,7 @@ class _VolumeControlState extends State<_VolumeControl>
                   _ramp.stop();
                   _update(dragging: true);
                 },
-                onChanged: (v) => p.setVolume(v * 100),
+                onChanged: (v) => audio.setVolume(v * 100),
                 // 拖动时圆点跟着鼠标，松手时鼠标还在音量条上就还在圆点上
                 onChangeEnd: (_) => _update(hovering: _inside, dragging: false),
               ),

@@ -30,26 +30,47 @@ void main() {
     Future<void> shoot(String name) => tester.runAsync(() async {
       // ignore: invalid_use_of_protected_member
       final layer = view.layer! as OffsetLayer;
-      final image = await layer.toImage(Offset.zero & view.flutterView.physicalSize, pixelRatio: 1);
+      final image = await layer.toImage(
+        Offset.zero & view.flutterView.physicalSize,
+        pixelRatio: 1,
+      );
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
       File('${out.path}/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
     });
-    Future<void> settle(int ms) => tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
-    final cards = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Card');
+    Future<void> settle(int ms) =>
+        tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
+    final cards = find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_Card',
+    );
 
     await initTestApp();
     await setWindowSize(const Size(430, 900));
-    await tester.pumpWidget(KanadeGlass.wrap(child: const AppProviders(mediaSession: false, child: KanadeApp())));
-    for (var i = 0; i < 20 && find.byType(FeedColumn, skipOffstage: false).evaluate().isEmpty; i++) {
+    await tester.pumpWidget(
+      KanadeGlass.wrap(
+        child: const AppProviders(mediaSession: false, child: KanadeApp()),
+      ),
+    );
+    for (
+      var i = 0;
+      i < 20 && find.byType(FeedColumn, skipOffstage: false).evaluate().isEmpty;
+      i++
+    ) {
       await settle(1000);
     }
     await shoot('00_start');
-    final player = tester.element(find.byType(HomeShell)).read<PlayerController>();
-    await tester.runAsync(() => player.setVolume(0));
+    final player = tester
+        .element(find.byType(HomeShell))
+        .read<PlayerController>();
+    player.audio.setVolume(0);
 
     final scroll = tester.state<ScrollableState>(
-      find.ancestor(of: find.byType(FeedColumn, skipOffstage: false), matching: find.byType(Scrollable)).first,
+      find
+          .ancestor(
+            of: find.byType(FeedColumn, skipOffstage: false),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     Future<void> toBottom() async {
       scroll.position.jumpTo(scroll.position.maxScrollExtent);
@@ -61,16 +82,24 @@ void main() {
     void collect() {
       for (final e in cards.evaluate()) {
         final c = (e.widget as dynamic).card;
-        seen.add('${c.kind}:${c.title}:${c.songs.isEmpty ? c.playlist?.id : c.songs.first.mid}');
+        seen.add(
+          '${c.kind}:${c.title}:${c.songs.isEmpty ? c.playlist?.id : c.songs.first.mid}',
+        );
       }
     }
 
     await toBottom();
     collect();
-    expect(seen, isNotEmpty, reason: 'the column should load its first page for a logged-in user');
+    expect(
+      seen,
+      isNotEmpty,
+      reason: 'the column should load its first page for a logged-in user',
+    );
     final header = find.textContaining('专属乐流', skipOffstage: false);
     expect(header, findsOneWidget);
-    await tester.runAsync(() => Scrollable.ensureVisible(tester.element(header)));
+    await tester.runAsync(
+      () => Scrollable.ensureVisible(tester.element(header)),
+    );
     await settle(1500);
     collect();
     await shoot('0_phone_header');
@@ -80,25 +109,40 @@ void main() {
       await toBottom();
       collect();
     }
-    debugPrint('feed column cards seen: first=$first after scrolling=${seen.length}');
-    expect(seen.length, greaterThan(first + 8), reason: 'scrolling to the end should load more pages');
+    debugPrint(
+      'feed column cards seen: first=$first after scrolling=${seen.length}',
+    );
+    expect(
+      seen.length,
+      greaterThan(first + 8),
+      reason: 'scrolling to the end should load more pages',
+    );
     await shoot('1_phone_more');
 
     // 点第一张单曲卡：应从这首开始刷歌
-    await tester.runAsync(() => Scrollable.ensureVisible(tester.element(header)));
+    await tester.runAsync(
+      () => Scrollable.ensureVisible(tester.element(header)),
+    );
     await settle(800);
-    final songCard = cards.evaluate().map((e) => e.widget as dynamic).firstWhere((w) => w.card.kind.toString().endsWith('song'));
+    final songCard = cards
+        .evaluate()
+        .map((e) => e.widget as dynamic)
+        .firstWhere((w) => w.card.kind.toString().endsWith('song'));
     final song = songCard.card.songs.first;
     await tester.tap(find.byWidget(songCard as Widget));
     await settle(4000);
-    debugPrint('tapped ${song.name} (${song.mid}), now playing ${player.current?.name} (${player.current?.mid}), queue ${player.queue.length}');
+    debugPrint(
+      'tapped ${song.name} (${song.mid}), now playing ${player.current?.name} (${player.current?.mid}), queue ${player.queue.length}',
+    );
     expect(player.current?.mid, song.mid);
     await shoot('2_phone_after_tap');
     await tester.runAsync(() => player.pause());
 
     await setWindowSize(const Size(1280, 860));
     await settle(1500);
-    await tester.runAsync(() => Scrollable.ensureVisible(tester.element(header)));
+    await tester.runAsync(
+      () => Scrollable.ensureVisible(tester.element(header)),
+    );
     await settle(1500);
     await shoot('3_desktop_header');
   });

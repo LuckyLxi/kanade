@@ -15,6 +15,7 @@ import '../data/data_ext.dart';
 import '../l10n/l10n_ext.dart';
 import '../library/library_controller.dart';
 import '../player/player_controller.dart';
+import '../settings/audio_settings.dart';
 import '../settings/lyric_settings.dart';
 import '../src/rust/api/types.dart';
 import 'comments_page.dart';

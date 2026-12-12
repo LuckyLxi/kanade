@@ -209,7 +209,7 @@ void main() {
     await frames('volume_open', [40, 100, 180, 400]);
     await drag(button.center - const Offset(0, 20), const Offset(0, -12), 10);
     await frames('volume_drag', [100]);
-    expect(player.volume, greaterThan(30));
+    expect(player.audio.volume, greaterThan(30));
     await tester.tapAt(page.center);
     await frames('volume_close', [40, 100, 180, 400]);
 

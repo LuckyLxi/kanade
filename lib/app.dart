@@ -18,6 +18,7 @@ import 'player/floating_lyrics.dart';
 import 'player/media_session.dart';
 import 'player/player_controller.dart';
 import 'player/startup_cover.dart';
+import 'settings/audio_settings.dart';
 import 'settings/locale_controller.dart';
 import 'settings/lyric_settings.dart';
 import 'settings/lyrics_window_settings.dart';
@@ -84,9 +85,11 @@ class AppProviders extends StatelessWidget {
               LibraryController(context.read<AuthController>()),
           lazy: false,
         ),
+        ChangeNotifierProvider(create: (_) => AudioSettings()),
         ChangeNotifierProvider(
           create: (context) => PlayerController(
             context.read<AuthController>(),
+            audio: context.read<AudioSettings>(),
             isLiked: context.read<LibraryController>().isLiked,
           ),
         ),

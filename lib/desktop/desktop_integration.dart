@@ -159,9 +159,9 @@ class DesktopIntegration {
       case 'next':
         await _p.next();
       case 'volumeUp':
-        await _p.setVolume((_p.volume + 5).clamp(0, 100));
+        _p.audio.setVolume(_p.audio.volume + 5);
       case 'volumeDown':
-        await _p.setVolume((_p.volume - 5).clamp(0, 100));
+        _p.audio.setVolume(_p.audio.volume - 5);
       case 'like':
         await MediaSession.toggleLike(_p, _library);
     }

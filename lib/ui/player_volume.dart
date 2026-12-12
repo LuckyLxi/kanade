@@ -21,7 +21,7 @@ class _VolumeButtonState extends State<_VolumeButton> {
     final box = context.findRenderObject()! as RenderBox;
     final route = _VolumeRoute(
       anchor: box.localToGlobal(Offset.zero) & box.size,
-      player: context.read<PlayerController>(),
+      audio: context.read<AudioSettings>(),
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     );
     // 展开期间按钮藏起来，看起来就是它自己变成了音量条；缩回去落地了再露出来
@@ -41,7 +41,7 @@ class _VolumeButtonState extends State<_VolumeButton> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final volume = context.select<PlayerController, double>((p) => p.volume);
+    final volume = context.select<AudioSettings, double>((a) => a.volume);
     return Tooltip(
       message: l.volume,
       child: Opacity(
@@ -59,13 +59,13 @@ class _VolumeButtonState extends State<_VolumeButton> {
 class _VolumeRoute extends PopupRoute<void> {
   _VolumeRoute({
     required this.anchor,
-    required this.player,
+    required this.audio,
     required this.barrierLabel,
   });
 
   /// 音量按钮在屏幕上的位置，音量条从这里长出来、缩回这里。
   final Rect anchor;
-  final PlayerController player;
+  final AudioSettings audio;
 
   @override
   final String barrierLabel;
@@ -101,7 +101,7 @@ class _VolumeRoute extends PopupRoute<void> {
     Animation<double> secondaryAnimation,
   ) => _VolumePanel(
     anchor: anchor,
-    player: player,
+    audio: audio,
     animation: _curved,
     route: animation,
   );
@@ -110,13 +110,13 @@ class _VolumeRoute extends PopupRoute<void> {
 class _VolumePanel extends StatelessWidget {
   const _VolumePanel({
     required this.anchor,
-    required this.player,
+    required this.audio,
     required this.animation,
     required this.route,
   });
 
   final Rect anchor;
-  final PlayerController player;
+  final AudioSettings audio;
 
   /// 加了曲线的进度：0 是按钮，1 是展开的音量条。
   final Animation<double> animation;
@@ -126,7 +126,7 @@ class _VolumePanel extends StatelessWidget {
 
   static const _width = 56.0, _height = 220.0;
 
-  void _set(double v) => unawaited(player.setVolume(v * 100));
+  void _set(double v) => audio.setVolume(v * 100);
 
   @override
   Widget build(BuildContext context) {
@@ -172,8 +172,7 @@ class _VolumePanel extends StatelessWidget {
                               onPointerSignal: (e) {
                                 if (e is PointerScrollEvent) {
                                   _set(
-                                    (player.volume - e.scrollDelta.dy / 8) /
-                                        100,
+                                    (audio.volume - e.scrollDelta.dy / 8) / 100,
                                   );
                                 }
                               },
@@ -185,9 +184,9 @@ class _VolumePanel extends StatelessWidget {
                                     _set(at(d.localPosition)),
                                 onTapUp: (d) => _set(at(d.localPosition)),
                                 child: ListenableBuilder(
-                                  listenable: player,
+                                  listenable: audio,
                                   builder: (context, _) => _VolumeFill(
-                                    volume: player.volume,
+                                    volume: audio.volume,
                                     content: content,
                                     iconBox: lerpDouble(
                                       anchor.height,

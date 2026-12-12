@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/l10n_ext.dart';
-import '../player/player_controller.dart';
+import '../settings/audio_settings.dart';
 import 'glass.dart';
 import 'widgets.dart';
 
@@ -16,11 +16,9 @@ class EqualizerPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final player = context.read<PlayerController>();
-    final enabled = context.select<PlayerController, bool>((p) => p.eqEnabled);
-    final bands = context.select<PlayerController, List<double>>(
-      (p) => p.eqBands,
-    );
+    final audio = context.read<AudioSettings>();
+    final enabled = context.select<AudioSettings, bool>((a) => a.eqEnabled);
+    final bands = context.select<AudioSettings, List<double>>((a) => a.eqBands);
     final flat = bands.every((b) => b == 0);
     return Scaffold(
       appBar: AppBar(
@@ -29,7 +27,7 @@ class EqualizerPage extends StatelessWidget {
           TextButton(
             onPressed: flat
                 ? null
-                : () => player.setEqBands(List.filled(bands.length, 0)),
+                : () => audio.setEqBands(List.filled(bands.length, 0)),
             child: Text(l.equalizerReset),
           ),
           const SizedBox(width: 8),
@@ -49,7 +47,7 @@ class EqualizerPage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     InkWell(
-                      onTap: () => player.setEqEnabled(!enabled),
+                      onTap: () => audio.setEqEnabled(!enabled),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 16,
@@ -83,7 +81,7 @@ class EqualizerPage extends StatelessWidget {
                             const SizedBox(width: 12),
                             KanadeSwitch(
                               value: enabled,
-                              onChanged: player.setEqEnabled,
+                              onChanged: audio.setEqEnabled,
                             ),
                           ],
                         ),
@@ -97,10 +95,10 @@ class EqualizerPage extends StatelessWidget {
                           for (var i = 0; i < bands.length; i++)
                             Expanded(
                               child: _Band(
-                                frequency: PlayerController.eqFrequencies[i],
+                                frequency: AudioSettings.eqFrequencies[i],
                                 gain: bands[i],
                                 onChanged: enabled
-                                    ? (v) => player.setEqBands(
+                                    ? (v) => audio.setEqBands(
                                         List.of(bands)..[i] = v,
                                       )
                                     : null,
@@ -183,8 +181,8 @@ class _Band extends StatelessWidget {
                   ),
                   child: Slider(
                     value: gain,
-                    min: -PlayerController.eqMaxDb,
-                    max: PlayerController.eqMaxDb,
+                    min: -AudioSettings.eqMaxDb,
+                    max: AudioSettings.eqMaxDb,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     semanticFormatterCallback: (v) =>
                         '${_frequencyText(frequency)} Hz ${_gainText(v)} dB',

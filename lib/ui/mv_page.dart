@@ -112,7 +112,7 @@ class _BodyState extends State<_Body> {
     // 等这一帧建完再暂停
     WidgetsBinding.instance.addPostFrameCallback((_) => music.pause());
     // 起始音量跟音乐一致，MV 里调的不保存
-    unawaited(_player.setVolume(music.volume));
+    unawaited(_player.setVolume(music.audio.volume));
     _play(
       streams.lastWhere(
         (s) => s.height <= _defaultHeight,

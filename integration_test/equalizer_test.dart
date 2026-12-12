@@ -8,13 +8,13 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:kanade/player/player_controller.dart';
+import 'package:kanade/settings/audio_settings.dart';
 import 'package:media_kit/media_kit.dart';
 
 const _files = String.fromEnvironment('EQ_FILES');
 
 String _graph(List<double> gains) =>
-    '@kanadeeq:lavfi=[${[for (var i = 0; i < gains.length; i++) 'equalizer=f=${PlayerController.eqFrequencies[i]}:t=o:w=1'
+    '@kanadeeq:lavfi=[${[for (var i = 0; i < gains.length; i++) 'equalizer=f=${AudioSettings.eqFrequencies[i]}:t=o:w=1'
           ':g=${gains[i].toStringAsFixed(1)}:r=f32'].join(',')}]';
 
 File _sineWav(Directory dir) {
@@ -75,10 +75,7 @@ void main() {
       });
       final native = player.platform as NativePlayer;
       await player.setVolume(0);
-      final bands = List<double>.filled(
-        PlayerController.eqFrequencies.length,
-        0,
-      );
+      final bands = List<double>.filled(AudioSettings.eqFrequencies.length, 0);
       Future<String> af() => native.getProperty('af');
       Future<void> playing() async {
         final before = player.state.position;
