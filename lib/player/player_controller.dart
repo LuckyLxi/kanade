@@ -22,6 +22,7 @@ import 'play_log_recorder.dart';
 import 'player_error.dart';
 import 'player_session_store.dart';
 import 'smart_shuffle.dart';
+import 'smart_shuffle_rounds.dart';
 import 'startup_cover.dart';
 import 'volume_fade.dart';
 
@@ -328,7 +329,7 @@ class PlayerController extends ChangeNotifier {
       index,
       mode.name,
       radio: _radioSession,
-      round: _roundSession,
+      round: _shuffle.session,
       liked: likedQueue,
       recommended: recommended,
     );
@@ -360,7 +361,9 @@ class PlayerController extends ChangeNotifier {
     if (api.getPref(key: _modeKey) == null) {
       mode = PlayMode.values.asNameMap()[session.mode] ?? mode;
     }
-    if (mode == PlayMode.shuffle && smartShuffle) _round.addAll(session.round);
+    if (mode == PlayMode.shuffle && smartShuffle) {
+      _shuffle.addAll(session.round);
+    }
     // 重启前插好、紧跟在当前这首后面的推荐歌按插队的放；隔开的是退回上一首留下的，不算
     _pinnedNext = pinnedRecommendations(queue, index, recommended);
     duration = Duration(seconds: queue[index].durationSecs);
@@ -503,9 +506,6 @@ class PlayerController extends ChangeNotifier {
           'pages': _radioPages,
         };
 
-  /// 智能随机这一轮还没放到的歌，存进会话，重启后接着放完这一轮。
-  List<String>? get _roundSession => _round.isEmpty ? null : _round;
-
   /// [start] 为 null 时按播放模式选第一首（随机播放）。“播放全部”这类不是点了某首的，
   /// [picked] 传 false，智能随机不把它当成用户选的。[liked]：放的是“我喜欢”。
   Future<void> playList(
@@ -521,7 +521,7 @@ class PlayerController extends ChangeNotifier {
     if (start == null && mode == PlayMode.shuffle && songs.length > 1) {
       if (smartShuffle) {
         _listPending = true;
-        round = await _newRound(songs);
+        round = await _shuffle.build(songs);
         // 排的时候又来了一次播放列表，听后来的那次
         if (request != _listRequest) return;
         _listPending = false;
@@ -539,7 +539,7 @@ class PlayerController extends ChangeNotifier {
     _history.clear();
     _recentPlayed.clear();
     _log.clearSkips();
-    _resetRound();
+    _shuffle.reset();
     _playingMid = null;
     likedQueue = liked;
     recommended = const {};
@@ -552,7 +552,7 @@ class PlayerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (round != null) _round.addAll(round);
+    if (round != null) _shuffle.addAll(round);
     await _playAt(first, picked: start != null && picked);
   }
 
@@ -609,16 +609,14 @@ class PlayerController extends ChangeNotifier {
   /// 有一次 [playList] 正在排第一轮，这时放完的歌不自动切下一首，等它接手。
   bool _listPending = false;
 
-  /// 智能随机这一轮还没放到的歌（mid），按顺序取；取空了再排一轮。
-  final _round = <String>[];
-
-  /// 正在排的下一轮。排的时候又切歌就等同一个；排好前被 [_resetRound] 作废的不用。
-  Future<List<String>>? _roundBuild;
-
-  void _resetRound() {
-    _round.clear();
-    _roundBuild = null;
-  }
+  late final _shuffle = SmartShuffleRounds(
+    queue: () => queue,
+    index: () => index,
+    history: () => _history,
+    recentPlayed: () => _recentPlayed,
+    scores: _scores,
+    random: _random,
+  );
 
   /// 智能随机的下一首：按这一轮的顺序取，跳过已经不在队列里的。
   /// 队列空了，或排的时候已经切了别的歌，返回 -1；排的时候换了模式或关了智能随机，返回 null。
@@ -626,26 +624,11 @@ class PlayerController extends ChangeNotifier {
     final token = _token;
     var built = false;
     while (true) {
-      while (_round.isNotEmpty) {
-        final mid = _round.removeAt(0);
-        final i = queue.indexWhere((s) => s.mid == mid);
-        if (i >= 0 && i != index) return i;
-      }
+      final i = _shuffle.take();
+      if (i != null) return i;
       if (queue.isEmpty) return -1;
       if (built) return (index + 1) % queue.length;
-      final playing = current?.mid;
-      final build = _roundBuild ??= _newRound([
-        for (final s in queue)
-          if (s.mid != playing && !recommended.contains(s.mid)) s,
-      ]);
-      final order = await build;
-      // 同时切歌的另一次已经放进去了，或者排的时候被作废了
-      if (_roundBuild == build) {
-        _roundBuild = null;
-        final playing = current?.mid;
-        _round.addAll(order.where((m) => m != playing));
-        built = true;
-      }
+      built = await _shuffle.refill(skip: recommended);
       // 排的时候用户点了别的歌，这次的下一首不再算数
       if (token != _token) return -1;
       if (mode != PlayMode.shuffle || !smartShuffle) return null;
@@ -675,29 +658,6 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
-  /// 刚放过的 [n] 首，从早到晚，不含正在放的。
-  List<Song> _lastPlayed(int n) {
-    final byMid = {for (final s in queue) s.mid: s};
-    return [
-      for (final mid in _history.reversed.take(n).toList().reversed)
-        ?byMid[mid],
-    ];
-  }
-
-  /// 把 [songs] 按播放记录排成新的一轮。
-  Future<List<String>> _newRound(List<Song> songs) async {
-    final scores = await _scores();
-    final last = _history.reversed.take(5).toList().reversed;
-    final order = shuffleRound(
-      songs,
-      scores,
-      avoidFirst: last.toSet(),
-      recent: _recentWith(_lastPlayed(5)),
-      random: _random,
-    );
-    return [for (final s in order) s.mid];
-  }
-
   /// 这次切歌放到 90% 时要数进推荐的计数（`_token`）。退回上一首、插队的歌和重启后接着放的不数。
   int _countToken = -1;
 
@@ -719,17 +679,6 @@ class PlayerController extends ChangeNotifier {
   void _addRecentPlayed(Song song) {
     _recentPlayed.add(song);
     if (_recentPlayed.length > 2) _recentPlayed.removeAt(0);
-  }
-
-  /// [earlier] 加上 [_recentPlayed] 和正在放的，从早到晚，给隔开同歌手用。
-  List<Song> _recentWith(List<Song> earlier) {
-    final last = {for (final s in _recentPlayed) s.mid};
-    return [
-      for (final s in earlier)
-        if (!last.contains(s.mid)) s,
-      ..._recentPlayed,
-      ?current,
-    ];
   }
 
   late final _recommender = LikedRecommender(
@@ -806,10 +755,7 @@ class PlayerController extends ChangeNotifier {
     queue = q;
     index = i;
     _pinnedNext = min(_pinnedNext + 1, queue.length - 1 - index);
-    // 也放进这一轮：手动点了别的歌、插队不算数了，它还能轮到
-    if (_round.isNotEmpty && !_round.contains(song.mid)) {
-      _round.insert(_random.nextInt(_round.length + 1), song.mid);
-    }
+    _shuffle.insertRandom(song.mid);
     _saveSession();
     notifyListeners();
     return PlayNextResult.queued;
@@ -923,7 +869,7 @@ class PlayerController extends ChangeNotifier {
     i = dropped.target;
     pinnedNext = dropped.pinnedNext;
     final mid = queue[i].mid;
-    _round.remove(mid);
+    _shuffle.remove(mid);
     // 放失败被跳过的歌不记
     if (record &&
         skipped == 0 &&
@@ -1208,10 +1154,8 @@ class PlayerController extends ChangeNotifier {
     // 退回去不是嫌这首不好听；退回的那首要是刚被切掉的，也不算
     _log.finish(interrupted: true);
     _log.forgetSkip(queue[i].mid);
-    // 这首没怎么听，再按下一首还是它
     if (mode == PlayMode.shuffle && smartShuffle && _radio == null) {
-      final mid = queue[index].mid;
-      if (!_round.contains(mid)) _round.insert(0, mid);
+      _shuffle.putFirst(queue[index].mid);
     }
     await _playAt(i, record: record, count: false, keepRecommended: true);
   }
@@ -1278,7 +1222,7 @@ class PlayerController extends ChangeNotifier {
 
   void setMode(PlayMode m) {
     mode = m;
-    _resetRound();
+    _shuffle.reset();
     api.setPref(key: _modeKey, value: m.name);
     _saveSession();
     notifyListeners();
@@ -1286,7 +1230,7 @@ class PlayerController extends ChangeNotifier {
 
   void setSmartShuffle(bool v) {
     smartShuffle = v;
-    _resetRound();
+    _shuffle.reset();
     api.setPref(key: _smartShuffleKey, value: '$v');
     _saveSession();
     notifyListeners();
