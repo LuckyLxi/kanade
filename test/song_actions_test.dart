@@ -10,6 +10,7 @@ import 'package:kanade/library/library_controller.dart';
 import 'package:kanade/player/player_controller.dart';
 import 'package:kanade/src/rust/api/types.dart';
 import 'package:kanade/src/rust/frb_generated.dart';
+import 'package:kanade/ui/bar_footer.dart';
 import 'package:kanade/ui/kanade_dialog.dart';
 import 'package:kanade/ui/mv_page.dart';
 import 'package:kanade/ui/sheet.dart';
@@ -112,6 +113,42 @@ Song _song({String vid = 'video-vid', String coverUrl = ''}) => Song(
   mvVid: vid,
 );
 
+/// 代替播放条底下那一排（多选页的操作按钮）。和播放条一样等下一帧再重建：
+/// 多选页关掉时是在拆树的途中清掉它的。
+class _Footer extends StatefulWidget {
+  const _Footer();
+
+  @override
+  State<_Footer> createState() => _FooterState();
+}
+
+class _FooterState extends State<_Footer> {
+  void _refresh() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) setState(() {});
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    BarFooter.current.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    BarFooter.current.removeListener(_refresh);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final footer = BarFooter.current.value;
+    if (footer == null) return const SizedBox.shrink();
+    return Material(
+      child: SizedBox(height: BarFooter.height, child: footer.builder(context)),
+    );
+  }
+}
+
 Future<_Player> _show(
   WidgetTester tester,
   Song song, {
@@ -139,6 +176,12 @@ Future<_Player> _show(
         locale: const Locale('zh'),
         localizationsDelegates: localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => Column(
+          children: [
+            Expanded(child: child!),
+            const _Footer(),
+          ],
+        ),
         home: Scaffold(body: SongTile(songs: [song], index: 0)),
       ),
     ),
@@ -336,11 +379,17 @@ void main() {
     await tester.tap(find.widgetWithIcon(IconButton, Icons.checklist_rounded));
     await tester.pumpAndSettle();
     expect(find.byType(SongSelectPage), findsOneWidget);
-    expect(find.text('已选 0 首'), findsOneWidget);
-    await tester.tap(find.text('全选'));
-    await tester.pump();
-    expect(find.text('已选 2 首'), findsOneWidget);
+    // 数字单独滚动，“已选 N 首”拆成了三段
+    expect(find.text('已选 '), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.done_all_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('0'), findsNothing);
+    expect(find.text('2'), findsOneWidget);
     await tester.tap(find.text('下一首播放'));
+    await tester.pumpAndSettle();
+    // 选了不止一首，先确认
+    await tester.tap(find.widgetWithText(KanadeDialogAction, '下一首播放'));
     await tester.pumpAndSettle();
     expect(player.played, hasLength(2));
     expect(find.byType(SongSelectPage), findsNothing);
