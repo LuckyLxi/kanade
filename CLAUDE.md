@@ -15,10 +15,11 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 - Rust pushes events to Dart through frb `StreamSink` parameters (`watch_downloads`, `watch_session_end`, update progress, device-capture PCM).
 - After changing anything in `rust/src/api/`, run `flutter_rust_bridge_codegen generate`. Dart imports the generated code as `src/rust/api/music.dart as api`.
 - `rust/src/qq/client.rs` is the single place for the network client, login session (`Session`: uin/musickey/login_type) and request signing (`sign.rs`). `store.rs` is one SQLite DB (`kanade.db` in the app support dir) that holds API response cache, song cache index and key-value prefs, login included. The stored login is sealed by `secret.rs` (DPAPI on Windows; on Android AES-GCM with a Keystore-derived key that `SessionKey.kt` hands to Rust before the Flutter engine loads the library), so a `kanade.db` moved to another Windows user or device reads as logged out.
+- Upstream endpoints return songs in several JSON shapes; `rust/src/qq/parse.rs` normalizes them into `api::types`. Reuse its song parsing for new endpoints instead of reading fields by hand.
 
 ### Startup and state
 
-- `lib/main.dart` → `initApp()` in `lib/app.dart`: MediaKit, `RustLib.init()`, window setup, `api.initCore(dataDir)`, glass shader warm-up. Integration tests call the same `initApp` with a copied data dir (`integration_test/harness.dart` `initTestApp`) so they never touch the live `kanade.db`.
+- `lib/main.dart` → `initApp()` in `lib/app.dart`: MediaKit, `RustLib.init()`, window setup, `api.initCore(dataDir)`, glass shader warm-up, and `StartupCover.load` (the current song's cover saved to disk so the player bar has it on the first frame; `DisplayMetadata` saves it on song change). Integration tests call the same `initApp` with a copied data dir (`integration_test/harness.dart` `initTestApp`) so they never touch the live `kanade.db`.
 - `api.initCore` opens the SQLite store, the download stage and the audio cache. Init is composed there in the API layer, not in `client.rs`.
 - State uses `provider` `ChangeNotifier`s wired in `AppProviders`: `LocaleController`, `ThemeController`, `LyricSettings`, `DesktopSettings`, `LyricsWindowSettings`, `AuthController`, `LibraryController` (liked songs, eager), `AudioSettings`, `PlayerController`, `DownloadController`. Once they exist, `_MediaSessionHost` attaches `MediaSession` (SMTC on Windows, `audio_service` on Android) and `DesktopIntegration`; integration tests skip both.
 
@@ -40,7 +41,7 @@ AGENTS.md (imported above) covers the commands, capture scripts, style, testing,
 ### Lyrics
 
 - `api.getLyric` returns a parsed `Lyric` (lines with per-word timing), so Dart never parses lyric text. Downloaded local songs read the embedded or sibling lyrics (`download::local_lyric`); online ones come from `music::lyric`, which decrypts the `crypt:1` QRC payload with QQ's modified 3DES (`qrc.rs`; standard DES won't work), and `lyric.rs` parses LRC/QRC and aligns translation and romanization lines to the original by time.
-- `PlayerController` holds the current `lyric` and `lyricIndexAt`; the in-app view (`player_lyrics.dart`) and the lyrics windows (`LyricsFeed`) both read from it.
+- `PlayerController` holds the current `lyric` and `lyricIndexAt`; the in-app view (`lib/ui/player_lyrics.dart`) and the lyrics windows (`LyricsFeed`) both read from it.
 
 ### Downloads
 
