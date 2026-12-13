@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -83,6 +85,21 @@ class MpvAudioEffects {
   String? _eqGraphApplied;
 
   void queueEq() => _eqFilter = _eqFilter.then((_) => _applyEq());
+
+  Timer? _eqThrottle;
+
+  /// 拖动均衡器滑条时每帧都会调。放着歌每换一次滤镜都可能顿一下，
+  /// 拖动时最多 0.1 秒换一次，停手后再补上最后的值。
+  void throttleEq() {
+    if (_eqThrottle != null) return;
+    queueEq();
+    _eqThrottle = Timer(const Duration(milliseconds: 100), () {
+      _eqThrottle = null;
+      queueEq();
+    });
+  }
+
+  void dispose() => _eqThrottle?.cancel();
 
   // 十段放在一个 lavfi 滤镜图里：拆成十个 mpv 滤镜时，s16 的歌到第三段就因声道布局出错被停用。
   // af-command 会发给图里每个滤镜，没法只改一段，所以改了就用同标签的 af add 把整个图换掉。

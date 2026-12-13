@@ -15,6 +15,7 @@ import '../src/rust/api/music.dart' as api;
 import '../src/rust/api/types.dart';
 import 'audio_effects.dart';
 import 'audio_source.dart';
+import 'display_metadata.dart';
 import 'liked_recommend.dart';
 import 'liked_recommender.dart';
 import 'play_log_recorder.dart';
@@ -24,7 +25,6 @@ import 'radio_feed.dart';
 import 'sleep_timer.dart';
 import 'smart_shuffle.dart';
 import 'smart_shuffle_rounds.dart';
-import 'startup_cover.dart';
 import 'volume_fade.dart';
 
 export 'radio_feed.dart' show RadioSource;
@@ -216,14 +216,22 @@ class PlayerController extends ChangeNotifier {
 
   /// 实际播放的音质，可能低于请求的档位。
   Quality? actualQuality;
-  List<QualityOption> qualityOptions = [];
-  bool qualitiesLoading = false;
-  Object? qualitiesError;
-  Lyric? lyric;
+  PlayerError? error;
+
+  late final _metadata = DisplayMetadata(
+    enabled: loadDisplayMetadata,
+    onChanged: notifyListeners,
+  );
+  List<QualityOption> get qualityOptions => _metadata.qualityOptions;
+  bool get qualitiesLoading => _metadata.qualitiesLoading;
+  Object? get qualitiesError => _metadata.qualitiesError;
+  Lyric? get lyric => _metadata.lyric;
 
   /// 当前歌曲的高潮片段，用于进度条标记。
-  ChorusRange? chorus;
-  PlayerError? error;
+  ChorusRange? get chorus => _metadata.chorus;
+
+  /// 当前应高亮的歌词行。
+  int lyricIndexAt(Duration pos) => _metadata.lyricIndexAt(pos);
 
   late final _sleep = SleepTimer(
     playing: () => playing,
@@ -232,74 +240,17 @@ class PlayerController extends ChangeNotifier {
   DateTime? get sleepAt => _sleep.at;
   bool get sleepAfterSong => _sleep.afterSong;
 
-  int _metadataToken = 0;
-  int _qualitiesToken = 0;
-
   Future<void> toggle() => playing ? pause() : play();
   void cycleMode() =>
       setMode(PlayMode.values[(mode.index + 1) % PlayMode.values.length]);
 
-  /// 恢复和切歌共用；清空队列时也要使旧请求失效。
-  void _refreshDisplayMetadata() {
-    final token = ++_metadataToken;
-    ++_qualitiesToken;
-    lyric = null;
-    chorus = null;
-    qualityOptions = [];
-    qualitiesError = null;
-    qualitiesLoading = false;
-    if (!loadDisplayMetadata) return;
-    unawaited(refreshQualities());
-    final song = current;
-    if (song == null) return;
-    unawaited(StartupCover.save(song.coverUrl));
-    unawaited(_loadLyric(song, token));
-    if (!isLocalSong(song)) unawaited(_loadChorus(song, token));
-  }
-
-  Future<void> _loadLyric(Song song, int token) async {
-    try {
-      final l = await api.getLyric(mid: song.mid, id: song.id);
-      if (token != _metadataToken) return;
-      lyric = l;
-      notifyListeners();
-    } catch (_) {}
-  }
-
-  Future<void> _loadChorus(Song song, int token) async {
-    try {
-      final c = await api.getSongChorus(id: song.id);
-      if (token != _metadataToken) return;
-      chorus = c;
-      notifyListeners();
-    } catch (_) {}
-  }
+  void _refreshDisplayMetadata() => _metadata.load(current);
 
   void _onAuthChanged() {
     if (loadDisplayMetadata) unawaited(refreshQualities());
   }
 
-  Future<void> refreshQualities() async {
-    final song = current;
-    final token = ++_qualitiesToken;
-    final online = song != null && !isLocalSong(song);
-    qualityOptions = [];
-    qualitiesError = null;
-    qualitiesLoading = online;
-    notifyListeners();
-    if (!online) return;
-    try {
-      final options = await api.getSongQualities(mid: song.mid);
-      if (token != _qualitiesToken) return;
-      qualityOptions = options;
-    } catch (e) {
-      if (token != _qualitiesToken) return;
-      qualitiesError = e;
-    }
-    if (token != _qualitiesToken) return;
-    qualitiesLoading = false;
-    notifyListeners();
-  }
+  Future<void> refreshQualities() => _metadata.refreshQualities(current);
 
   /// 记下队列、当前歌曲和播放模式，下次启动时播放栏还显示这首。
   void _saveSession() {
@@ -339,23 +290,6 @@ class PlayerController extends ChangeNotifier {
     _pinnedNext = pinnedRecommendations(queue, index, recommended);
     duration = Duration(seconds: queue[index].durationSecs);
     _refreshDisplayMetadata();
-  }
-
-  /// 当前应高亮的歌词行。
-  int lyricIndexAt(Duration pos) {
-    final lines = lyric?.lines ?? const [];
-    final ms = pos.inMilliseconds;
-    var lo = 0, hi = lines.length - 1, ans = -1;
-    while (lo <= hi) {
-      final mid = (lo + hi) >> 1;
-      if (lines[mid].timeMs <= ms) {
-        ans = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    return ans;
   }
 
   final Player _player;
@@ -401,7 +335,7 @@ class PlayerController extends ChangeNotifier {
     if (now.float != was.float) _effects.queueFloat(reload: true);
     if (now.normalize != was.normalize) _normalizeChanged();
     if (now.eq != was.eq) _effects.queueEq();
-    if (!identical(now.bands, was.bands)) _eqBandsChanged();
+    if (!identical(now.bands, was.bands)) _effects.throttleEq();
   }
 
   /// 淡出后新歌没换成（取不到音源、跳过也都失败）：旧歌还在放，音量和进度重新跟着它走，
@@ -1233,20 +1167,6 @@ class PlayerController extends ChangeNotifier {
   Future<void> _applyGain(double db) =>
       _effects.applyGain(audio.normalizeVolume ? db : 0);
 
-  /// 拖动均衡器滑条时每帧都会调。
-  void _eqBandsChanged() {
-    // 放着歌每换一次滤镜都可能顿一下，拖动时最多 0.1 秒换一次，停手后再补上最后的值
-    if (_eqThrottle == null) {
-      _effects.queueEq();
-      _eqThrottle = Timer(const Duration(milliseconds: 100), () {
-        _eqThrottle = null;
-        _effects.queueEq();
-      });
-    }
-  }
-
-  Timer? _eqThrottle;
-
   /// 切换当前歌曲的音质：从当前进度继续播放，暂停状态保持暂停。
   /// 取链接失败时继续播放原来的音质。
   Future<void> setQuality(Quality q) async {
@@ -1289,14 +1209,13 @@ class PlayerController extends ChangeNotifier {
     ++_token;
     _volumeFade.dispose();
     _sleep.dispose();
-    _eqThrottle?.cancel();
+    _effects.dispose();
     audio.removeListener(_onAudioChanged);
     for (final s in _subs) {
       s.cancel();
     }
     _player.dispose();
-    ++_metadataToken;
-    ++_qualitiesToken;
+    _metadata.dispose();
     _auth.removeListener(_onAuthChanged);
     position.dispose();
     super.dispose();
