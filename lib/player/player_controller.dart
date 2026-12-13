@@ -17,6 +17,7 @@ import '../src/rust/api/types.dart';
 import 'audio_effects.dart';
 import 'audio_source.dart';
 import 'liked_recommend.dart';
+import 'play_log_recorder.dart';
 import 'player_error.dart';
 import 'player_session_store.dart';
 import 'smart_shuffle.dart';
@@ -103,38 +104,6 @@ class _Attempt {
   final int urlToken;
 }
 
-/// 正在放的这首，换歌或放完时记进播放记录。
-class _PlayLog {
-  _PlayLog(
-    this.song,
-    this.token, {
-    required this.picked,
-    required this.shuffle,
-  });
-
-  final Song song;
-  final int token;
-  final bool picked;
-  final bool shuffle;
-  final int at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-
-  /// 真的放起来了；取不到音源被跳过的不记。
-  bool started = false;
-
-  /// 实际放了多久，拖进度跳过的那段不算。
-  Duration heard = Duration.zero;
-  Duration? _last;
-
-  void advance(Duration p) {
-    final last = _last;
-    _last = p;
-    if (last == null) return;
-    final d = p - last;
-    // 正常播放每次进度只走一小段，拖进度会一下跳很远
-    if (d > Duration.zero && d < const Duration(seconds: 2)) heard += d;
-  }
-}
-
 /// 播放队列、播放状态和展示元数据，持有 media_kit 的 [Player]。
 typedef _AudioState = ({
   double volume,
@@ -179,7 +148,7 @@ class PlayerController extends ChangeNotifier {
       _player.stream.position.listen((v) {
         // 手动切歌淡出的那一小段，进度条已经换成了新歌，旧歌的进度不再显示
         if (_volumeFade.holding) return;
-        if (_playLog?.token == _token) _playLog!.advance(v);
+        _log.advance(_token, v);
         position.value = v;
         _countAt(v);
         _volumeFade.onPosition(v);
@@ -213,7 +182,7 @@ class PlayerController extends ChangeNotifier {
       // 退出时窗口直接关掉，走不到 dispose
       _exitListener = AppLifecycleListener(
         onExitRequested: () async {
-          await _finishPlay(interrupted: true);
+          await _log.finish(interrupted: true);
           return AppExitResponse.exit;
         },
       );
@@ -496,7 +465,7 @@ class PlayerController extends ChangeNotifier {
         _player.state.duration <= Duration.zero) {
       return;
     }
-    if (_playLog?.token == _token) _playLog!.started = true;
+    _log.markStarted(_token);
     if (_reportedToken == _token || !_auth.loggedIn || isLocalSong(song)) {
       return;
     }
@@ -564,11 +533,11 @@ class PlayerController extends ChangeNotifier {
     }
     _listPending = false;
     // 换了一个列表，不是嫌这首不好听
-    _finishPlay(interrupted: true);
+    _log.finish(interrupted: true);
     _radio = null;
     _history.clear();
     _recentPlayed.clear();
-    _skips.clear();
+    _log.clearSkips();
     _resetRound();
     _playingMid = null;
     likedQueue = liked;
@@ -592,8 +561,8 @@ class PlayerController extends ChangeNotifier {
     final fetch = source._fetcher();
     first ??= await fetch();
     if (first.isEmpty) throw StateError('radio returned no songs');
-    _finishPlay(interrupted: true);
-    _skips.clear();
+    _log.finish(interrupted: true);
+    _log.clearSkips();
     _radio = fetch;
     _radioSource = source;
     _radioPages = 1;
@@ -872,79 +841,10 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
-  _PlayLog? _playLog;
-
-  /// 把正在放的这首记进播放记录。没真正放起来的不记。
-  /// [interrupted]：退出、清空队列、换列表时停的，没听多久也不当成切掉，直接不记。
-  Future<void> _finishPlay({
-    bool completed = false,
-    bool interrupted = false,
-  }) async {
-    final log = _playLog;
-    _playLog = null;
-    // 推荐歌不算进智能随机的分数，放的时候收藏了的算
-    if (log == null ||
-        !log.started ||
-        (recommended.contains(log.song.mid) &&
-            !(_isLiked?.call(log.song) ?? false))) {
-      return;
-    }
-    if (interrupted &&
-        !completed &&
-        log.heard.inSeconds < smartShuffleEarlySkipSecs) {
-      return;
-    }
-    final saved = Future.sync(
-      () => api.recordPlay(
-        record: PlayRecord(
-          at: log.at,
-          mid: log.song.mid,
-          singerMids: [
-            for (final s in log.song.singers)
-              if (s.mid.isNotEmpty) s.mid,
-          ],
-          genre: log.song.genre,
-          listenedSecs: log.heard.inSeconds,
-          completed: completed,
-          shuffle: log.shuffle,
-          picked: log.picked,
-        ),
-      ),
-    );
-    if (!completed && log.heard.inSeconds < smartShuffleEarlySkipSecs) {
-      _skips.add((mid: log.song.mid, at: log.at, saved: saved));
-      if (_skips.length > 20) _skips.removeAt(0);
-    } else {
-      _skips.clear();
-    }
-    try {
-      await saved;
-    } catch (e) {
-      debugPrint('play log not saved: $e');
-    }
-  }
-
-  /// 刚才连着切掉的几首，从早到晚。按上一首退回去时，那次切歌不算。
-  /// 暂停过就不算“马上退回去”了，[pause] 时清掉。
-  final _skips = <({String mid, int at, Future<void> saved})>[];
-
-  /// 按上一首回到 [mid]：它要是刚被切掉的，删掉那条记录。
-  void _forgetSkip(String mid) {
-    final last = _skips.isEmpty ? null : _skips.removeLast();
-    if (last == null || last.mid != mid) {
-      _skips.clear();
-      return;
-    }
-    // 写进去之前删就删不到；没写进去的不用删，那边已经报过错
-    unawaited(
-      last.saved.then(
-        (_) => api
-            .forgetPlay(at: last.at, mid: mid)
-            .catchError((Object e) => debugPrint('play log not removed: $e')),
-        onError: (_) {},
-      ),
-    );
-  }
+  /// 推荐歌不算进智能随机的分数，放的时候收藏了的算。
+  late final _log = PlayLogRecorder(
+    counts: (song) => !recommended.contains(song.mid) || _liked(song),
+  );
 
   /// 把歌插到当前这首后面。连着点几首时，后点的先放。
   PlayNextResult playNext(Song song) {
@@ -984,7 +884,7 @@ class PlayerController extends ChangeNotifier {
     final (q, n) = removeFromQueue(queue, index, i);
     queue = q;
     if (q.isEmpty) {
-      _finishPlay(interrupted: true);
+      _log.finish(interrupted: true);
       ++_token;
       ++_urlToken;
       _attempt = null;
@@ -1055,7 +955,7 @@ class PlayerController extends ChangeNotifier {
     bool keepRecommended = false,
   }) async {
     if (i < 0 || i >= queue.length) return;
-    _finishPlay();
+    _log.finish();
     final leaving = current;
     if (leaving != null && leaving.mid != queue[i].mid) {
       _addRecentPlayed(leaving);
@@ -1089,7 +989,7 @@ class PlayerController extends ChangeNotifier {
     _pinnedNext = pinnedNext;
     final token = ++_token;
     final urlToken = ++_urlToken;
-    _playLog = _PlayLog(
+    _log.begin(
       queue[i],
       token,
       picked: picked,
@@ -1281,8 +1181,8 @@ class PlayerController extends ChangeNotifier {
 
   void _onCompleted() {
     if (queue.isEmpty) return;
-    final last = _playLog;
-    _finishPlay(completed: true);
+    final last = _log.current;
+    _log.finish(completed: true);
     if (_sleepPending) {
       // 定时已到，等的就是这首放完：停在这首开头
       _clearSleep();
@@ -1296,12 +1196,10 @@ class PlayerController extends ChangeNotifier {
       _player.play();
       // 单曲循环每放完一遍记一次
       if (last != null) {
-        _playLog = _PlayLog(
-          last.song,
-          _token,
-          picked: last.picked,
-          shuffle: false,
-        )..started = true;
+        _log
+                .begin(last.song, _token, picked: last.picked, shuffle: false)
+                .started =
+            true;
       }
     } else {
       next();
@@ -1359,8 +1257,8 @@ class PlayerController extends ChangeNotifier {
       }
     }
     // 退回去不是嫌这首不好听；退回的那首要是刚被切掉的，也不算
-    _finishPlay(interrupted: true);
-    _forgetSkip(queue[i].mid);
+    _log.finish(interrupted: true);
+    _log.forgetSkip(queue[i].mid);
     // 这首没怎么听，再按下一首还是它
     if (mode == PlayMode.shuffle && smartShuffle && _radio == null) {
       final mid = queue[index].mid;
@@ -1378,8 +1276,8 @@ class PlayerController extends ChangeNotifier {
       return _playAt(index, pinnedNext: _pinnedNext, count: false);
     }
     // 定时停在一首的开头后又接着放，这一遍另记
-    if (_playLog == null && current != null) {
-      _playLog = _PlayLog(
+    if (_log.current == null && current != null) {
+      _log.begin(
         current!,
         _token,
         picked: false,
@@ -1399,7 +1297,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> pause() async {
-    _skips.clear();
+    _log.clearSkips();
     if (playing) {
       // 按钮先变成暂停，声音淡下去再真正停；中途又按了播放就不停了
       playing = false;
@@ -1590,7 +1488,7 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     _exitListener?.dispose();
     // 退出时正在放的这首也要记上
-    _finishPlay(interrupted: true);
+    _log.finish(interrupted: true);
     ++_token;
     _volumeFade.dispose();
     _sleepTimer?.cancel();
