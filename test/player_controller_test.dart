@@ -316,6 +316,32 @@ void main() {
     expect(player.queue.map((s) => s.mid), ['m1', 'm2', 'm3']);
   });
 
+  testWidgets('sleep timer pauses, or waits for the song when asked', (
+    tester,
+  ) async {
+    create();
+    addTearDown(close);
+    await player.playList([_song(1)], 0);
+    engine.start();
+    player.setSleepTimer(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    expect(player.playing, isFalse);
+    expect(player.sleepAt, isNull);
+
+    engine.start();
+    player.setSleepAfterSong(true);
+    expect(api.prefs['sleep_after_song'], 'true');
+    player.setSleepTimer(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    expect(player.playing, isTrue);
+    expect(player.sleepAt, isNotNull);
+    // 等这首放完时关掉开关，当场停
+    player.setSleepAfterSong(false);
+    expect(player.playing, isFalse);
+    expect(player.sleepAt, isNull);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   testWidgets('a restored smart round carries on in its order', (tester) async {
     api.prefs['play_mode'] = 'shuffle';
     api.prefs['smart_shuffle'] = 'true';

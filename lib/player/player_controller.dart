@@ -5,7 +5,6 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
-import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show Int64List;
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -21,35 +20,16 @@ import 'liked_recommender.dart';
 import 'play_log_recorder.dart';
 import 'player_error.dart';
 import 'player_session_store.dart';
+import 'radio_feed.dart';
+import 'sleep_timer.dart';
 import 'smart_shuffle.dart';
 import 'smart_shuffle_rounds.dart';
 import 'startup_cover.dart';
 import 'volume_fade.dart';
 
+export 'radio_feed.dart' show RadioSource;
+
 enum PlayMode { sequence, repeatOne, shuffle }
-
-class RadioSource {
-  const RadioSource.guess() : kind = 'guess', seed = const [], id = null;
-  const RadioSource.radar(this.seed) : kind = 'radar', id = null;
-  const RadioSource.station(this.id) : kind = 'station', seed = const [];
-  const RadioSource._(this.kind, this.seed, this.id);
-
-  final String kind;
-  final List<int> seed;
-  final int? id;
-
-  /// [page] 是已经取过的页数，重启后恢复刷歌模式时接着往后取。
-  Future<List<Song>> Function() _fetcher([int page = 0]) {
-    return switch (kind) {
-      'guess' => api.getGuessYouLike,
-      'radar' => () => api.getRadarSongs(
-        seed: Int64List.fromList(seed),
-        page: ++page,
-      ),
-      _ => () => api.getRadioSongs(id: id!),
-    };
-  }
-}
 
 /// “下一首播放”的结果：插进了队列、队列是空的所以直接开放、或者就是正在放的这首。
 enum PlayNextResult { queued, started, current }
@@ -199,7 +179,6 @@ class PlayerController extends ChangeNotifier {
   static const _modeKey = 'play_mode';
   static const _smartShuffleKey = 'smart_shuffle';
   static const _recommendKey = 'liked_recommend';
-  static const _sleepAfterSongKey = 'sleep_after_song';
 
   List<Song> queue = [];
   int index = -1;
@@ -246,11 +225,12 @@ class PlayerController extends ChangeNotifier {
   ChorusRange? chorus;
   PlayerError? error;
 
-  /// 定时关闭时间；仅存于内存，等待当前歌曲结束时可以早于现在。
-  DateTime? sleepAt;
-
-  /// 定时到了先把当前这首放完再停。
-  bool sleepAfterSong = api.getPref(key: _sleepAfterSongKey) == 'true';
+  late final _sleep = SleepTimer(
+    playing: () => playing,
+    pause: () => unawaited(pause()),
+  );
+  DateTime? get sleepAt => _sleep.at;
+  bool get sleepAfterSong => _sleep.afterSong;
 
   int _metadataToken = 0;
   int _qualitiesToken = 0;
@@ -328,7 +308,7 @@ class PlayerController extends ChangeNotifier {
       queue,
       index,
       mode.name,
-      radio: _radioSession,
+      radio: _radio.session,
       round: _shuffle.session,
       liked: likedQueue,
       recommended: recommended,
@@ -342,16 +322,7 @@ class PlayerController extends ChangeNotifier {
     queue = session.queue;
     index = session.index;
     _restored = true;
-    if (session.radio case {
-      'kind': final String kind,
-      'seed': final List<dynamic> seed,
-      'id': final int? id,
-      'pages': final int pages,
-    }) {
-      _radioSource = RadioSource._(kind, seed.cast<int>(), id);
-      _radioPages = pages;
-      _radio = _radioSource!._fetcher(pages);
-    }
+    _radio.restore(session.radio);
     likedQueue = session.liked;
     recommended = {
       for (final s in queue)
@@ -488,23 +459,7 @@ class PlayerController extends ChangeNotifier {
   /// 切歌失败停下来时，按播放器的真实状态更新（放完时报的暂停之前被忽略了）。
   void _syncPlaying() => playing = _player.state.playing;
 
-  /// 电台模式（猜你喜欢、刷歌）下用来取下一批歌；普通播放列表为 null。
-  Future<List<Song>> Function()? _radio;
-  RadioSource? _radioSource;
-
-  /// 电台已经取过几批，刷歌模式按页取，重启后从下一页接着取。
-  int _radioPages = 0;
-  bool _radioLoading = false;
-
-  /// 正在放的电台，存进会话；普通播放列表为 null。
-  Map<String, Object?>? get _radioSession => _radio == null
-      ? null
-      : {
-          'kind': _radioSource!.kind,
-          'seed': _radioSource!.seed,
-          'id': _radioSource!.id,
-          'pages': _radioPages,
-        };
+  final _radio = RadioFeed();
 
   /// [start] 为 null 时按播放模式选第一首（随机播放）。“播放全部”这类不是点了某首的，
   /// [picked] 传 false，智能随机不把它当成用户选的。[liked]：放的是“我喜欢”。
@@ -535,7 +490,7 @@ class PlayerController extends ChangeNotifier {
     _listPending = false;
     // 换了一个列表，不是嫌这首不好听
     _log.finish(interrupted: true);
-    _radio = null;
+    _radio.stop();
     _history.clear();
     _recentPlayed.clear();
     _log.clearSkips();
@@ -559,41 +514,23 @@ class PlayerController extends ChangeNotifier {
   /// 开始电台播放。`first` 是已经预取到的第一批（比如首页卡片封面用的那批），
   /// 没有就现取；第一批取不到时抛出异常，由调用方提示。
   Future<void> playRadio(RadioSource source, {List<Song>? first}) async {
-    final fetch = source._fetcher();
-    first ??= await fetch();
-    if (first.isEmpty) throw StateError('radio returned no songs');
+    final songs = await _radio.start(source, first: first);
     _log.finish(interrupted: true);
     _log.clearSkips();
-    _radio = fetch;
-    _radioSource = source;
-    _radioPages = 1;
     likedQueue = false;
     recommended = const {};
-    queue = List.of(first);
+    queue = List.of(songs);
     await _playAt(0);
   }
 
-  /// 往电台队列末尾补一批，跳过已经在队列里的歌。返回是否补到了新歌。
+  /// 往电台队列末尾补一批。返回是否补到了新歌。
   Future<bool> _extendRadio() async {
-    final fetch = _radio;
-    if (fetch == null || _radioLoading) return false;
-    _radioLoading = true;
-    try {
-      final known = {for (final s in queue) s.mid};
-      final batch = await fetch();
-      if (_radio != fetch) return false;
-      _radioPages++;
-      final more = batch.where((s) => known.add(s.mid)).toList();
-      if (more.isEmpty) return false;
-      queue = [...queue, ...more];
-      _saveSession();
-      notifyListeners();
-      return true;
-    } catch (_) {
-      return false;
-    } finally {
-      _radioLoading = false;
-    }
+    final more = await _radio.more(queue);
+    if (more.isEmpty) return false;
+    queue = [...queue, ...more];
+    _saveSession();
+    notifyListeners();
+    return true;
   }
 
   /// “下一首播放”插在当前歌后面、还没放到的有几首；[next] 先按顺序放完它们，随机模式也是。
@@ -692,7 +629,7 @@ class PlayerController extends ChangeNotifier {
   bool get _recommending =>
       recommendInLiked &&
       likedQueue &&
-      _radio == null &&
+      !_radio.active &&
       mode != PlayMode.repeatOne &&
       _auth.loggedIn;
 
@@ -783,7 +720,7 @@ class PlayerController extends ChangeNotifier {
       ++_token;
       ++_urlToken;
       _attempt = null;
-      _radio = null;
+      _radio.stop();
       _pinnedNext = 0;
       _restored = false;
       likedQueue = false;
@@ -888,7 +825,7 @@ class PlayerController extends ChangeNotifier {
       queue[i],
       token,
       picked: picked,
-      shuffle: mode == PlayMode.shuffle && _radio == null,
+      shuffle: mode == PlayMode.shuffle && !_radio.active,
     );
     _attempt = null;
     _skipped = skipped;
@@ -906,7 +843,7 @@ class PlayerController extends ChangeNotifier {
     final song = queue[i];
     _countToken = count ? token : -1;
     // 电台快放完时提前取下一批，切歌时不用等
-    if (_radio != null && i >= queue.length - 2) unawaited(_extendRadio());
+    if (_radio.active && i >= queue.length - 2) unawaited(_extendRadio());
     try {
       // 自动跳过播不了的歌时，它本来就没声音，不用淡出
       await _open(
@@ -937,7 +874,7 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
     var i = (index + 1) % queue.length;
     // 智能随机按这一轮往下跳，不然会顺着列表一首首放
-    if (_radio == null &&
+    if (!_radio.active &&
         _pinnedNext == 0 &&
         mode == PlayMode.shuffle &&
         smartShuffle) {
@@ -1078,9 +1015,9 @@ class PlayerController extends ChangeNotifier {
     if (queue.isEmpty) return;
     final last = _log.current;
     _log.finish(completed: true);
-    if (_sleepPending) {
+    if (_sleep.pending) {
       // 定时已到，等的就是这首放完：停在这首开头
-      _clearSleep();
+      _sleep.clear();
       unawaited(_player.seek(Duration.zero));
       unawaited(pause());
       return;
@@ -1104,7 +1041,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> next() async {
     if (queue.isEmpty) return;
     // 电台按顺序往下播，到头时现取一批，取不到才回到开头
-    if (_radio != null) {
+    if (_radio.active) {
       if (index + 1 >= queue.length) await _extendRadio();
       await _playAt((index + 1) % queue.length);
       return;
@@ -1140,7 +1077,7 @@ class PlayerController extends ChangeNotifier {
     }
     var i = (index - 1 + queue.length) % queue.length;
     var record = true;
-    if (mode == PlayMode.shuffle && _radio == null) {
+    if (mode == PlayMode.shuffle && !_radio.active) {
       while (_history.isNotEmpty) {
         final mid = _history.removeLast();
         final j = queue.indexWhere((s) => s.mid == mid);
@@ -1154,7 +1091,7 @@ class PlayerController extends ChangeNotifier {
     // 退回去不是嫌这首不好听；退回的那首要是刚被切掉的，也不算
     _log.finish(interrupted: true);
     _log.forgetSkip(queue[i].mid);
-    if (mode == PlayMode.shuffle && smartShuffle && _radio == null) {
+    if (mode == PlayMode.shuffle && smartShuffle && !_radio.active) {
       _shuffle.putFirst(queue[index].mid);
     }
     await _playAt(i, record: record, count: false, keepRecommended: true);
@@ -1174,7 +1111,7 @@ class PlayerController extends ChangeNotifier {
         current!,
         _token,
         picked: false,
-        shuffle: mode == PlayMode.shuffle && _radio == null,
+        shuffle: mode == PlayMode.shuffle && !_radio.active,
       );
     }
     if (!_player.state.playing) {
@@ -1257,30 +1194,14 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Timer? _sleepTimer;
-
-  /// 已经到点，在等当前这首放完。
-  bool _sleepPending = false;
-
   /// [d] 之后停止播放，null 关闭定时。
   void setSleepTimer(Duration? d) {
-    _clearSleep();
-    if (d != null) {
-      sleepAt = DateTime.now().add(d);
-      _sleepTimer = Timer(d, _onSleep);
-    }
+    _sleep.set(d);
     notifyListeners();
   }
 
   void setSleepAfterSong(bool v) {
-    sleepAfterSong = v;
-    api.setPref(key: _sleepAfterSongKey, value: '$v');
-    // 正在等这首放完时关掉开关，就不再等了
-    if (!v && _sleepPending) {
-      _clearSleep();
-      unawaited(pause());
-      return;
-    }
+    _sleep.setAfterSong(v);
     notifyListeners();
   }
 
@@ -1326,23 +1247,6 @@ class PlayerController extends ChangeNotifier {
 
   Timer? _eqThrottle;
 
-  void _clearSleep() {
-    _sleepTimer?.cancel();
-    _sleepTimer = null;
-    _sleepPending = false;
-    sleepAt = null;
-  }
-
-  void _onSleep() {
-    _sleepTimer = null;
-    if (sleepAfterSong && playing) {
-      _sleepPending = true;
-      return;
-    }
-    _clearSleep();
-    unawaited(pause());
-  }
-
   /// 切换当前歌曲的音质：从当前进度继续播放，暂停状态保持暂停。
   /// 取链接失败时继续播放原来的音质。
   Future<void> setQuality(Quality q) async {
@@ -1384,7 +1288,7 @@ class PlayerController extends ChangeNotifier {
     _log.finish(interrupted: true);
     ++_token;
     _volumeFade.dispose();
-    _sleepTimer?.cancel();
+    _sleep.dispose();
     _eqThrottle?.cancel();
     audio.removeListener(_onAudioChanged);
     for (final s in _subs) {
