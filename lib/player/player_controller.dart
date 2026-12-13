@@ -17,6 +17,7 @@ import '../src/rust/api/types.dart';
 import 'audio_effects.dart';
 import 'audio_source.dart';
 import 'liked_recommend.dart';
+import 'liked_recommender.dart';
 import 'play_log_recorder.dart';
 import 'player_error.dart';
 import 'player_session_store.dart';
@@ -542,7 +543,7 @@ class PlayerController extends ChangeNotifier {
     _playingMid = null;
     likedQueue = liked;
     recommended = const {};
-    _untilRecommend = 0;
+    _recommender.reset();
     // 不然 current 会是新列表里同一位置的歌，被当成刚放过的
     index = -1;
     queue = List.of(songs);
@@ -697,10 +698,7 @@ class PlayerController extends ChangeNotifier {
     return [for (final s in order) s.mid];
   }
 
-  /// 还要听几首喜欢的歌才插下一批推荐；0 是还没定，数下一首时随机定 1–3。
-  int _untilRecommend = 0;
-
-  /// 这次切歌放到 90% 时要数进 [_untilRecommend]（`_token`）。退回上一首、插队的歌和重启后接着放的不数。
+  /// 这次切歌放到 90% 时要数进推荐的计数（`_token`）。退回上一首、插队的歌和重启后接着放的不数。
   int _countToken = -1;
 
   /// 放到 90% 才算听过这首；没到就切掉的不数，也不拿来挑推荐。
@@ -734,8 +732,13 @@ class PlayerController extends ChangeNotifier {
     ];
   }
 
-  /// 这次打开应用后推过的，不再推。
-  final _pushed = <String>{};
+  late final _recommender = LikedRecommender(
+    isLiked: _liked,
+    queue: () => queue,
+    recent: () => [..._recentPlayed, ?current],
+    scores: _scores,
+    random: _random,
+  );
 
   bool get _recommending =>
       recommendInLiked &&
@@ -760,16 +763,15 @@ class PlayerController extends ChangeNotifier {
         .any((s) => recommended.contains(s.mid))) {
       return;
     }
-    if (_untilRecommend <= 0) _untilRecommend = 1 + _random.nextInt(3);
-    if (--_untilRecommend > 0) return;
+    if (!_recommender.listened()) return;
     unawaited(_insertRecommendations(song, token));
   }
 
   Future<void> _insertRecommendations(Song seed, int token) async {
-    final count = 1 + _random.nextInt(2);
-    final picks = mode == PlayMode.shuffle && smartShuffle
-        ? await _scoredRecommendations(seed, count)
-        : await _similarRecommendations(seed, count);
+    final picks = await _recommender.pick(
+      seed,
+      scored: mode == PlayMode.shuffle && smartShuffle,
+    );
     // 挑的时候切了歌、关了开关，或者队列里已经有了
     if (token != _token || !_recommending) return;
     final known = {for (final s in queue) s.mid};
@@ -783,62 +785,9 @@ class PlayerController extends ChangeNotifier {
     queue = [...queue.take(at), ...add, ...queue.skip(at)];
     _pinnedNext += add.length;
     recommended = {...recommended, for (final s in add) s.mid};
-    _pushed.addAll(add.map((s) => s.mid));
+    _recommender.markPushed(add);
     _saveSession();
     notifyListeners();
-  }
-
-  Future<List<Song>> _similarTo(Song seed) async {
-    if (isLocalSong(seed)) return const [];
-    try {
-      return await api.getSimilarSongs(songId: seed.id);
-    } catch (e) {
-      debugPrint('similar songs unavailable: $e');
-      return const [];
-    }
-  }
-
-  Future<List<Song>> _guessYouLike() async {
-    try {
-      return await api.getGuessYouLike();
-    } catch (e) {
-      debugPrint('guess you like unavailable: $e');
-      return const [];
-    }
-  }
-
-  /// 前 3 首（[_recentPlayed] 和正在放的）的歌手不推。
-  bool Function(Song) _recommendable() => recommendable(
-    queue: queue,
-    pushed: _pushed,
-    recent: [..._recentPlayed, ?current],
-    isLiked: _liked,
-  );
-
-  Future<List<Song>> _similarRecommendations(Song seed, int count) async {
-    final ok = _recommendable();
-    final picks = similarPicks(await _similarTo(seed), ok, count, _random);
-    if (picks.length < count) {
-      takeDistinctSingers(picks, (await _guessYouLike()).where(ok), count);
-    }
-    return picks;
-  }
-
-  Future<List<Song>> _scoredRecommendations(Song seed, int count) async {
-    final (similar, guess, scores) = await (
-      _similarTo(seed),
-      _guessYouLike(),
-      _scores(),
-    ).wait;
-    return scoredPicks(
-      similar: similar,
-      guess: guess,
-      scores: scores,
-      ok: _recommendable(),
-      recent: _recentWith(const []),
-      count: count,
-      random: _random,
-    );
   }
 
   /// 推荐歌不算进智能随机的分数，放的时候收藏了的算。
